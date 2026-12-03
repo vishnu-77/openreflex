@@ -2,10 +2,14 @@
 
 All notable changes to OpenReflex are listed here. Versions follow [Semantic Versioning](https://semver.org/).
 
-## Unreleased
+## 0.11.1 (2026-12-03)
 
 - Claude Code: the OpenReflex pane no longer opens by itself at session start, so it takes no room from the chat.
   The status line is the everyday view; `/openreflex-map` opens the pane when you want the details.
+
+- The pane is compact by default: one line (the last hint, else the newest recap, else a helping/not-helping
+  verdict, else a short summary), with the rest behind Details. Repeated failures fold into one row with ×N, and
+  session-start project facts no longer show as "Last hint".
 
 ## 0.11.0 (2026-11-21)
 
