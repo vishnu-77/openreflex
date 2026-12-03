@@ -99,7 +99,7 @@ export const EVIDENCE_SOURCES = {
 
 export const TAGLINE = "Muscle memory for AI coding agents";
 
-export const TITLE = "OpenReflex: AI Coding Agents That Learn From Every Task";
+export const TITLE = "OpenReflex: Local Execution Memory for Coding Agents";
 
 export const DESCRIPTION =
-  "Open-source plugin for Claude Code, Codex, Cursor and OpenCode. Recommends efficient paths from past tasks, says when to pivot or stop, and keeps data local.";
+  "Open-source execution memory for coding agents. Reuse verified work, spot repeated failures, and keep project memory local. Supports Claude Code, Codex, Cursor and OpenCode.";

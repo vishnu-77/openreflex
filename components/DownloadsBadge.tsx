@@ -9,8 +9,8 @@ export function DownloadsBadge({ className = "" }: { className?: string }) {
     >
       {/* eslint-disable-next-line @next/next/no-img-element -- a remote SVG badge in a static export */}
       <img
-        src="https://static.pepy.tech/personalized-badge/openreflex?period=total&units=INTERNATIONAL_SYSTEM&left_color=BLUE&right_color=ORANGE&left_text=downloads"
-        alt="PyPI downloads of openreflex"
+        src="https://api.pepy.tech/personalized-badge/openreflex?period=total&units=none&left_text=PyPI%20downloads"
+        alt="View total OpenReflex PyPI downloads on Pepy"
         height={20}
         loading="lazy"
       />
