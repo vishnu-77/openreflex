@@ -4,10 +4,10 @@ import { SectionHeader } from "./SectionHeader";
 const STEPS = [
   {
     when: "Before a task",
-    title: "It recommends a more efficient path",
+    title: "It recalls what worked",
     body:
       "OpenReflex finds similar past tasks and compares candidate approaches by expected success, time, tool calls, " +
-      "context cost, risk and uncertainty. Your agent gets the best path, a budget, the files that mattered and " +
+      "context cost, risk and uncertainty. A relevant match can give your agent a starting point, a budget, and " +
       "lessons from earlier attempts. If there is nothing relevant yet, it stays silent.",
     sample: [
       "[OpenReflex] debug task | 2 similar past tasks, 2 succeeded",
@@ -59,8 +59,8 @@ export function HowItWorks() {
       <div className="mx-auto max-w-[1320px] px-5 py-20 sm:px-10 sm:py-28">
         <SectionHeader
           id="how"
-          title="Muscle memory for how work gets done"
-          intro="OpenReflex runs alongside Claude Code, Codex, Cursor and OpenCode through plugins, lifecycle hooks and MCP. Install it once and keep working normally. It never reads your files or transcripts; it learns from what the agent did and how it turned out."
+          title="Reuse the work you’ve already verified"
+          intro="OpenReflex runs alongside Claude Code, Codex, Cursor and OpenCode through plugins, lifecycle hooks and MCP. Enable it for a project and keep working normally. OpenReflex learns from tool activity and outcomes, then recalls specific lessons on related tasks."
         />
         <ol className="grid gap-px overflow-hidden rounded-lg border border-line bg-line lg:grid-cols-3">
           {STEPS.map((step, index) => (
@@ -80,8 +80,9 @@ export function HowItWorks() {
           ))}
         </ol>
         <p className="mt-10 max-w-[46rem] text-[1.12rem] leading-[1.7] text-text">
-          The goal is simple: help your agents reach the same or better results with fewer unnecessary tool calls, less
-          context, less time and less repeated work.
+          The goal is fewer repeat steps without lowering correctness. Hints and hooks also add overhead, and net savings
+          haven&apos;t been established. Read the{" "}
+          <a className="text-accent underline underline-offset-4" href="https://github.com/vishnu-77/openreflex/blob/main/docs/evaluation.md">evaluation protocol</a>.
         </p>
       </div>
     </section>

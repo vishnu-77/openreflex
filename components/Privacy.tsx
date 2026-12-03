@@ -24,7 +24,7 @@ export function Privacy() {
         <SectionHeader
           id="privacy"
           title="Private by design"
-          intro="OpenReflex is a local SQLite database on your machine. There is no account, no server and no telemetry, and capture stays off until you enable a project."
+          intro="OpenReflex stores memory in a local SQLite database. There is no OpenReflex account or hosted service, and capture stays off until you enable a project."
         />
         <div className="grid gap-px overflow-hidden rounded-lg border border-line bg-line md:grid-cols-2">
           <div className="bg-panel p-6 sm:p-8">
@@ -51,6 +51,11 @@ export function Privacy() {
           </div>
         </div>
         <p className="mt-6 max-w-[48rem] leading-relaxed text-muted">
+          OpenReflex can read source files to build a project map and read Claude Code&apos;s local transcript to extract
+          token counts. Claude Code cost estimates use an optional local telemetry receiver. Recalled hints enter your
+          agent&apos;s context and follow its usual data handling.
+        </p>
+        <p className="mt-3 max-w-[48rem] leading-relaxed text-muted">
           Stop capture with <code className="font-mono text-[0.9em] text-ink">openreflex revoke</code>, delete a
           project&apos;s data with <code className="font-mono text-[0.9em] text-ink">openreflex forget --yes</code>, or turn
           it off everywhere with <code className="font-mono text-[0.9em] text-ink">OPENREFLEX_DISABLE=1</code>.
