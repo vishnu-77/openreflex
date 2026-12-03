@@ -175,7 +175,7 @@ async function refresh($: EngineInterface, force = false): Promise<void> {
 export const register: Register = on => {
   on('session.start', async ($, e, next) => {
     await $.command.register({ name: 'openreflex-map', description: 'Show OpenReflex live in a pane' })
-    void $.ui.open({ id: PANE, title: 'OpenReflex' })
+    // The pane opens only on /openreflex-map: opened unasked it takes rows from the chat; the status line is the glance.
     const result = await next(e)
     await refresh($, true).catch(() => {})
     return result

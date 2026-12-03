@@ -2,6 +2,11 @@
 
 All notable changes to OpenReflex are listed here. Versions follow [Semantic Versioning](https://semver.org/).
 
+## Unreleased
+
+- Claude Code: the OpenReflex pane no longer opens by itself at session start, so it takes no room from the chat.
+  The status line is the everyday view; `/openreflex-map` opens the pane when you want the details.
+
 ## 0.11.0 (2026-11-21)
 
 - OpenReflex no longer writes into the session transcript: its recaps and notices (start, pivot, COMPLETE,
