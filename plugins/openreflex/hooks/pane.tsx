@@ -112,6 +112,45 @@ const ago = (ms: number): string => (ms < 60000 ? `${Math.max(0, Math.round(ms /
 const n = (value: number | undefined): string => String(value ?? 0)
 const base = (path: string): string => path.replace(/[\\/]+$/, '').split(/[\\/]/).pop()?.toLowerCase() ?? ''
 
+/** Collapse duplicate feed rows (e.g. repeated failures or double-fired hooks) into one entry with ×N. */
+export function compactFeed(
+  said: readonly Recall[],
+  feed: readonly Capture[],
+  limit = 5,
+): { at: number; failed: boolean; text: string; count: number }[] {
+  const raw = [
+    ...said.map(r => ({ at: r.at, failed: false, text: r.lines[0] ?? '' })),
+    ...feed.filter(c => c.failed).map(c => ({
+      at: c.at,
+      failed: true,
+      text: c.event === 'PostToolUseFailure' ? `${c.tool ?? 'tool'} failed` : `${c.event} ${c.tool ?? ''}`.trimEnd(),
+    })),
+  ].sort((a, b) => b.at - a.at)
+  const grouped = new Map<string, { at: number; failed: boolean; text: string; count: number }>()
+  for (const item of raw) {
+    const key = `${item.failed ? 'F' : 'H'}:${item.text}`
+    const prev = grouped.get(key)
+    if (prev) {
+      prev.count += 1
+    } else {
+      grouped.set(key, { ...item, count: 1 })
+    }
+  }
+  return [...grouped.values()].slice(0, limit)
+}
+
+/** One quiet status line for the collapsed pane when no active hint or flow recap is shown. */
+export function compactSummary(st: ReflexState): string {
+  const exp = n(st.experiences)
+  const hints = st.evidence?.pointers?.shown ?? 0
+  const used = st.evidence?.pointers?.used ?? 0
+  const calls = st.execution?.calls
+  const parts = [`${exp} exp`]
+  if (calls !== undefined && calls > 0) parts.push(`${calls} calls`)
+  parts.push(hints > 0 ? `${hints} hint${hints === 1 ? '' : 's'} (${used} used)` : '0 hints · quiet until specific')
+  return parts.join(' · ')
+}
+
 let lastRead = 0
 /** Reads OpenReflex's state.json for this project, at most once a second. */
 async function refresh($: EngineInterface, force = false): Promise<void> {
@@ -187,42 +226,50 @@ export const register: Register = on => {
     const st = (s ?? {}) as ReflexState
     const enabled = isOn(s)
     const verdict = verdictOf(st.evidence)
-    const last = said[said.length - 1]
+    const hints = said.filter(r => r.when !== 'SessionStart')
+    const last = hints[hints.length - 1]
     const live = st.activity?.label ? `${st.activity.label}${st.activity.target ? `  ${st.activity.target}` : ''}  ${st.activity.status ?? ''}` : st.outcome ?? '—'
-    // Only what needs attention: hints OpenReflex gave and calls that failed, newest first.
-    const recent = [
-      ...said.map(r => ({ at: r.at, failed: false, text: r.lines[0] ?? '' })),
-      ...feed.filter(c => c.failed).map(c => ({ at: c.at, failed: true, text: `${c.event} ${c.tool ?? ''}`.trimEnd() })),
-    ].sort((a, b) => b.at - a.at).slice(0, 5)
+    // Collapsed view already renders `last` above; don't duplicate it in `recent`.
+    const recent = compactFeed(open ? hints : [], feed, open ? 5 : 2)
+    const flow = flowLines(st.flow, now, open ? 3 : 1)
+    const hasVerdict = verdict.color === 'green' || verdict.color === 'red'
+
+    const compactRows = !enabled ? null : open ? null : last !== undefined ? 'hint' : flow.length > 0 ? 'flow' : hasVerdict ? 'verdict' : 'summary'
+
     return (
       <Box flexDirection="column">
-        {enabled ? (
-          <Text>
-            <Text bold color="green">OpenReflex</Text>
-            <Text color="green">{`  ● ${st.phase ?? 'ready'}`}</Text>
-            <Text dimColor>{`${st.task?.mode ? ` · ${st.task.mode}` : ''}${st.plugin_version ? `  v${st.plugin_version}` : ''}`}</Text>
-          </Text>
-        ) : (
-          <Text>
-            <Text bold color="green">OpenReflex</Text>
-            <Text color="yellow">  ○ off for this project</Text>
-          </Text>
-        )}
-        {!enabled && <Text dimColor>{clip('It sees the hooks but learns nothing here. Turn it on:', width)}</Text>}
-        {!enabled && <Text color="yellow">  openreflex approve</Text>}
-        <Text> </Text>
-        {enabled && <Text bold color={verdict.color}>{clip(verdict.line, width)}</Text>}
-        {enabled && <Text> </Text>}
-        {enabled && flowLines(st.flow, now).map(line => line.head
+        <Box flexDirection="row" justifyContent="space-between">
+          {enabled ? (
+            <Text>
+              <Text bold color="green">OpenReflex</Text>
+              <Text color="green">{`  ● ${st.phase ?? 'ready'}`}</Text>
+              <Text dimColor>{`${st.task?.mode ? ` · ${st.task.mode}` : ''}${st.plugin_version ? `  v${st.plugin_version}` : ''}`}</Text>
+            </Text>
+          ) : (
+            <Text>
+              <Text bold color="green">OpenReflex</Text>
+              <Text color="yellow">  ○ off for this project</Text>
+            </Text>
+          )}
+          {enabled && <Button key="details" label={open ? 'Hide details' : 'Details'} onPress={() => update($, details, v => !v)} />}
+        </Box>
+        {!enabled && <Text dimColor>{clip('Not learning here · run: openreflex approve', width)}</Text>}
+        {!enabled && last !== undefined && last.lines.slice(0, 3).map(line => <Text color="green">{clip(line, width)}</Text>)}
+        {compactRows === 'hint' && last !== undefined && <Text dimColor>{`Last hint · ${ago(now - last.at)} ago`}</Text>}
+        {compactRows === 'hint' && last !== undefined && <Text color="green">{clip(last.lines[0] ?? '', width)}</Text>}
+        {compactRows === 'flow' && flow.map(line => line.head
           ? <Text color="cyan">{clip(line.text, width)}</Text>
           : <Text>{clip(line.text, width)}</Text>)}
-        {enabled && (st.flow ?? []).length > 0 && <Text> </Text>}
-        {last === undefined
+        {compactRows === 'verdict' && <Text bold color={verdict.color}>{clip(verdict.line, width)}</Text>}
+        {compactRows === 'summary' && <Text dimColor>{clip(compactSummary(st), width)}</Text>}
+        {enabled && open && <Text bold color={verdict.color}>{clip(verdict.line, width)}</Text>}
+        {enabled && open && flow.map(line => line.head
+          ? <Text color="cyan">{clip(line.text, width)}</Text>
+          : <Text>{clip(line.text, width)}</Text>)}
+        {enabled && open && (last === undefined
           ? <Text dimColor>{clip('No hint yet: OpenReflex speaks when it knows something specific', width)}</Text>
-          : <Text dimColor>{`Last hint · ${ago(now - last.at)} ago`}</Text>}
-        {last !== undefined && last.lines.slice(0, 3).map(line => <Text color="green">{clip(line, width)}</Text>)}
-        <Text> </Text>
-        {enabled && <Button key="details" label={open ? 'Hide details' : 'Details'} onPress={() => update($, details, v => !v)} />}
+          : <Text dimColor>{`Last hint · ${ago(now - last.at)} ago`}</Text>)}
+        {enabled && open && last !== undefined && last.lines.slice(0, 3).map(line => <Text color="green">{clip(line, width)}</Text>)}
         {enabled && open && row('Memory', `${n(st.experiences)} stored experiences · ${n(st.lessons)} lessons · ${n(st.facts)} facts`)}
         {enabled && open && row('Map', `${n(st.map_files)} files · ${n(st.relationships)} links · ${n(st.indexed_files)} indexed`)}
         {enabled && open && row('Reflexes', reflexText(st))}
@@ -230,11 +277,10 @@ export const register: Register = on => {
         {enabled && open && row('Verify', `last check: ${st.verification ?? '—'}`)}
         {enabled && open && row('Now', live)}
         {enabled && open && evidenceRows(st.evidence).map(([label, text]) => row(label, text))}
-        <Text> </Text>
-        {feed.length === 0 && <Text dimColor>Nothing captured yet: hints and failed calls show here.</Text>}
+        {open && feed.length === 0 && <Text dimColor>Nothing captured yet: hints and failed calls show here.</Text>}
         {recent.map(one => (
           <Text dimColor={!one.failed} color={one.failed ? 'red' : undefined}>
-            {clip(`${one.failed ? '✕' : '·'} ${one.text}  ${ago(now - one.at)}`, width)}
+            {clip(`${one.failed ? '✕ ' : '·'} ${one.text}${one.count > 1 ? ` ×${one.count}` : ''}  ${ago(now - one.at)}`, width)}
           </Text>
         ))}
       </Box>

@@ -1,6 +1,6 @@
 import { expect, test } from 'claude-code/testing'
 
-import { evidenceRows, flowLines, isOn, pickState, reflexLines, reflexText, verdictOf } from './pane'
+import { compactFeed, compactSummary, evidenceRows, flowLines, isOn, pickState, reflexLines, reflexText, verdictOf } from './pane'
 
 const PANE = {
   plugin: 'openreflex',
@@ -48,7 +48,7 @@ function engine(on: Parameters<Parameters<typeof test>[1]>[1], root: string, sta
   on('session.start', (_, e) => ({ cwd: e.cwd }))
 }
 
-test('the pane leads with the verdict and the last hint; numbers wait behind Details', async ($, on) => {
+test('the pane stays compact by default; verbose verdict and numbers wait behind Details', async ($, on) => {
   engine(on, 'opentrajectory')
   on('classic.UserPromptSubmit', () => ({ additionalContext: ['[OpenReflex] Reflex: run tests · active.'] }))
   on('classic.PostToolUse', () => ({}))
@@ -61,16 +61,19 @@ test('the pane leads with the verdict and the last hint; numbers wait behind Det
 
   const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
   expect((await ui.find({ type: 'Text', text: /● ready/ }))?.text).toBeDefined()
-  expect((await ui.find({ type: 'Text', text: /^Too early to tell: 3 hints shown, 2 used$/ }))?.text).toBeDefined()
   expect((await ui.find({ type: 'Text', text: /^Last hint/ }))?.text).toBeDefined()
   expect((await ui.find({ type: 'Text', text: /run tests/ }))?.text).toBe('Reflex: run tests · active.')
-  // The feed keeps failures and hints only, not every tool call.
-  expect((await ui.find({ type: 'Text', text: /✕ PostToolUseFailure Bash/ }))?.text).toBeDefined()
+  // The feed keeps failures and hints only, formatted cleanly, not every tool call.
+  expect((await ui.find({ type: 'Text', text: /✕  Bash failed/ }))?.text).toBeDefined()
   expect(await ui.find({ type: 'Text', text: /PostToolUse Read/ })).toBeUndefined()
-  // Details are hidden until asked for.
+  // Early verdict and internal counts wait behind Details so the collapsed pane stays slim.
+  expect(await ui.find({ type: 'Text', text: /^Too early to tell/ })).toBeUndefined()
   expect(await ui.find({ type: 'Text', text: /15 stored experiences/ })).toBeUndefined()
+  // The latest hint is shown once under Last hint, not duplicated as a feed row.
+  expect(await ui.find({ type: 'Text', text: /^· Reflex: run tests/ })).toBeUndefined()
 
   await ui.press({ key: 'details' })
+  expect((await ui.find({ type: 'Text', text: /^Too early to tell: 3 hints shown, 2 used$/ }))?.text).toBeDefined()
   expect((await ui.find({ type: 'Text', text: /15 stored experiences/ }))?.text).toBeDefined()
   expect((await ui.find({ type: 'Text', text: /2 check passed · 1 agent said · 5 inferred · 7 unknown$/ }))?.text).toBeDefined()
   expect((await ui.find({ type: 'Text', text: /used 2 \(67%\) · chance 56%/ }))?.text).toBeDefined()
@@ -94,7 +97,7 @@ test('the verdict is coloured by its state, and an older state file says when it
   expect(verdictOf({}).line).toBe('Evidence updates at the next session start')
 })
 
-test('the flow shows the newest recaps first, here instead of in the session', async ($, on) => {
+test('the flow shows the newest recap when compact, and up to 3 in Details', async ($, on) => {
   const flow = [{ at: 40, text: '↺ OpenReflex · 41\n2 experiences · test-first 94% · ~16 calls · +80 context tokens\nOpenReflex context → likely src/auth/session.py · test-first recommended' },
     { at: 70, text: '↺ OpenReflex · COMPLETE\nsuccess · inspect-first · 4 calls · regret 0.00 vs test-first' }]
   expect(flowLines(flow, 100000).map(l => l.text)).toEqual([
@@ -105,8 +108,10 @@ test('the flow shows the newest recaps first, here instead of in the session', a
   engine(on, 'opentrajectory', JSON.stringify({ ...ON, flow }))
   await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
   const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
-  expect((await ui.find({ type: 'Text', text: /likely src\/auth\/session\.py/ }))?.text).toBeDefined()
   expect((await ui.find({ type: 'Text', text: /^↺ OpenReflex · COMPLETE/ }))?.text).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: /likely src\/auth\/session\.py/ })).toBeUndefined()
+  await ui.press({ key: 'details' })
+  expect((await ui.find({ type: 'Text', text: /likely src\/auth\/session\.py/ }))?.text).toBeDefined()
   await ui.unmount()
 })
 
@@ -162,13 +167,48 @@ test('when the pane itself fails, the hook result still passes through', async (
   expect(result).toEqual(SAID)
 })
 
-test('events OpenReflex does not capture leave no row', async ($, on) => {
+test('events OpenReflex does not capture leave no row; quiet idle shows a single compact summary', async ($, on) => {
   engine(on, 'opentrajectory')
   on('classic.Notification', () => ({}))
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
   await $.classic.Notification({ hook_event_name: 'Notification', message: 'x' } as never)
 
   const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
+  expect((await ui.find({ type: 'Text', text: /15 exp · 0 hints/ }))?.text).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: /Nothing captured yet/ })).toBeUndefined()
+  await ui.press({ key: 'details' })
   expect((await ui.find({ type: 'Text', text: /Nothing captured yet/ }))?.text).toBeDefined()
+  await ui.unmount()
+})
+
+test('SessionStart project facts do not masquerade as Last hint', async ($, on) => {
+  engine(on, 'opentrajectory')
+  on('classic.SessionStart', () => ({ additionalContext: ['[OpenReflex] Project memory: Node.js / Rust.'] }))
+
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  await $.classic.SessionStart({ hook_event_name: 'SessionStart' } as never)
+
+  const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
+  expect(await ui.find({ type: 'Text', text: /^Last hint/ })).toBeUndefined()
+  expect((await ui.find({ type: 'Text', text: /15 exp · 0 hints/ }))?.text).toBeDefined()
+  await ui.unmount()
+})
+
+test('duplicate failures collapse into a single row with a count', async ($, on) => {
+  engine(on, 'opentrajectory')
+  on('classic.PostToolUseFailure', () => ({}))
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  await $.classic.PostToolUseFailure({ hook_event_name: 'PostToolUseFailure', tool_name: 'Bash' } as never)
+  await $.classic.PostToolUseFailure({ hook_event_name: 'PostToolUseFailure', tool_name: 'Bash' } as never)
+
+  const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
+  expect((await ui.find({ type: 'Text', text: /✕  Bash failed ×2/ }))?.text).toBeDefined()
+  expect(compactFeed([], [
+    { at: 10, event: 'PostToolUseFailure', tool: 'Bash', failed: true },
+    { at: 20, event: 'PostToolUseFailure', tool: 'Bash', failed: true },
+  ])).toEqual([{ at: 20, failed: true, text: 'Bash failed', count: 2 }])
+  expect(compactSummary({ experiences: 3, execution: { calls: 7 }, evidence: { pointers: { shown: 2, used: 1 } } }))
+    .toBe('3 exp · 7 calls · 2 hints (1 used)')
   await ui.unmount()
 })
 
