@@ -11,7 +11,7 @@ def scope_key(agent: str, anchor: str, target: str, anchor_digest: str, target_d
 
 
 def record_pilot(store, scope: str, pairs, now: float):
-    if not scope.startswith("execution-utility:") or len(scope) != 82:
+    if not scope.startswith("execution-utility:") or len(scope) != len("execution-utility:") + 64:
         raise ValueError("invalid utility scope")
     result = evaluate(pairs)
     store.set_meta(scope, json.dumps({**result, "evaluated_at": now}, allow_nan=False))
