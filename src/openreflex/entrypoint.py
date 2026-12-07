@@ -784,6 +784,27 @@ def main(argv: list[str] | None = None) -> int:
         return _reflexes(argv[1:])
     if argv[0] == "tokens":
         return _tokens(argv[1:])
+    if argv[0] == "architecture":
+        from .architecture import architecture_report
+        from .store import Store, database_path
+        project = project_root(_project_arg(argv))
+        store = Store(database_path(project))
+        try:
+            experiences = store.list("Experience", limit=1000)
+            traces = [sorted(store.find("ToolCall", execution_id=e.execution_id, limit=10000),
+                             key=lambda c: (c.started_at, c.id)) for e in experiences]
+            print(json.dumps(architecture_report(traces), indent=2))
+        finally:
+            store.close()
+        return 0
+    if argv[0] == "evaluate-execution":
+        from .experiments import evaluate
+        if len(argv) != 2:
+            print("usage: openreflex evaluate-execution PAIRS.json", file=sys.stderr)
+            return 2
+        with Path(argv[1]).open(encoding="utf-8") as stream:
+            print(json.dumps(evaluate(json.load(stream)), indent=2))
+        return 0
     if argv[0] == "mcp":
         project = project_root(_project_arg(argv))
         if approval(project):
