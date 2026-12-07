@@ -67,3 +67,58 @@ def repeated_lookup_count(calls) -> int:
         else:
             seen.clear()
     return repeats
+
+
+def active_associations(history, root, anchor: str, now: float, max_age_days: int = 90):
+    """Consolidate the active view without deleting audit evidence.
+
+    Fingerprints are checked once per unique path per invocation. Old, failed,
+    duplicate and stale observations do not contribute to candidate support.
+    """
+    cache = {}
+    unique = set()
+    counts = {}
+    support = 0
+    def valid(item, path):
+        if path not in cache:
+            cache[path] = file_digest(root, path)
+        return cache[path] is not None and cache[path] == item.file_digests.get(path)
+
+    for item in history:
+        if item.execution_id in unique or item.status != "success":
+            continue
+        unique.add(item.execution_id)
+        if now - item.created_at > max_age_days * 86400:
+            continue
+        if anchor not in item.files or not valid(item, anchor):
+            continue
+        support += 1
+        for path in set(item.files) - {anchor}:
+            if valid(item, path):
+                counts[path] = counts.get(path, 0) + 1
+    return counts, support
+
+
+def comparative_utility(pairs, minimum_pairs: int = 5):
+    """Summarise externally matched trials; never infer causal savings from recall.
+
+    Each pair must have independently verified correctness and observed tokens
+    for both arms. Failed or missing outcomes prevent promotion.
+    """
+    from statistics import median
+
+    rows = list(pairs)
+    if len(rows) < minimum_pairs:
+        return {"state": "insufficient", "pairs": len(rows)}
+    if any(not row.get("baseline_correct") or not row.get("treatment_correct")
+           or row.get("baseline_tokens", 0) <= 0 or row.get("treatment_tokens", 0) <= 0
+           or row.get("baseline_seconds", 0) <= 0 or row.get("treatment_seconds", 0) <= 0
+           for row in rows):
+        return {"state": "unqualified", "pairs": len(rows)}
+    token_delta = median((row["baseline_tokens"] - row["treatment_tokens"]) /
+                         row["baseline_tokens"] for row in rows)
+    time_delta = median((row["baseline_seconds"] - row["treatment_seconds"]) /
+                        row["baseline_seconds"] for row in rows)
+    return {"state": "positive_pilot" if time_delta >= 0 and token_delta > 0 else "nonpositive",
+            "pairs": len(rows), "median_token_reduction": token_delta,
+            "median_time_reduction": time_delta}
