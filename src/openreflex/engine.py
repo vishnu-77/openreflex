@@ -31,7 +31,7 @@ UNTRACKED = "(task started without a captured prompt)"
 # Lessons about a concrete failure seen in this project; the other kinds are generic advice.
 SPECIFIC_LESSONS = {"resolution", "failure-loop"}
 # Execution.alerts markers that are not alert kinds.
-MARKERS = ("retry:", "fix:", "pointer:")
+MARKERS = ("retry:", "fix:", "pointer:", "pointer-scope:", "pointer-state:", "pointer-delivered")
 
 
 def is_substantial(prompt: str) -> bool:
@@ -755,7 +755,18 @@ class Engine:
         pointed = select_pointer(candidates, support, already_seen, self._exists)
         if pointed is None:
             return None
+        from .promotion import pilot_state, scope_key
+        anchor_digest = file_digest(self.project, first)
+        target_digest = file_digest(self.project, pointed)
+        if not anchor_digest or not target_digest:
+            return None
+        scope = scope_key(execution.agent, first, pointed, anchor_digest, target_digest)
+        state = pilot_state(self.store, scope, self.clock())
+        if state == "suspended":
+            return None
         execution.alerts.append("pointer:" + pointed)
+        execution.alerts.append("pointer-scope:" + scope)
+        execution.alerts.append("pointer-state:" + state)
         return f"[OpenReflex] Previously associated file (verify relevance): {pointed}"
 
     def _exists(self, path: str) -> bool:
