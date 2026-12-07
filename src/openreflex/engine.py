@@ -8,7 +8,7 @@ from collections import Counter
 from pathlib import Path
 
 from . import control, detect, learning
-from .execution_utility import file_digest, fingerprints_match, repeated_lookup_count, select_pointer
+from .execution_utility import active_associations, file_digest, repeated_lookup_count, select_pointer
 from .decision import DecisionSnapshot, make_snapshot, render_paths, render_recap, render_trace, render_why
 from .models import (HARNESS_MESSAGE, VERIFIED_LEVELS, CandidatePath, Context, Execution, Experience, Lesson, Outcome,
                      ProjectReflex, Status, Task, ToolCall, ambient_text, evidence_level_of, is_harness_message, uid)
@@ -119,7 +119,12 @@ class Engine:
         if execution.pending_context or execution.pending_alert:
             execution.pending_context, execution.pending_alert = False, None
             self.store.put(execution)
-        return "\n\n".join(parts + ([message] if message else [])) or None
+        result = "\n\n".join(parts + ([message] if message else [])) or None
+        if result:
+            if "[OpenReflex] Previously associated file (verify relevance): " in result:
+                execution.alerts.append("pointer-delivered")
+            self.store.put(execution)
+        return result
 
     def take_notice(self, agent: str, session: str) -> str | None:
         """Return the newest visible recap/intervention once, advancing past ambient snapshots too."""
@@ -741,18 +746,13 @@ class Engine:
         first = call.files[0] if call.files else self._searched_file(history, arguments)
         if first is None:
             return None  # a search naming no known file: wait for the first file instead
-        with_first = [x for x in history if first in x.files
-                      and fingerprints_match(self.project, x.file_digests, [first])]
-        together: Counter = Counter()
-        for experience in with_first:
-            together.update(f for f in set(experience.files) if f != first
-                            and fingerprints_match(self.project, experience.file_digests, [f]))
+        together, support = active_associations(history, self.project, first, self.clock())
         already_seen = {path for prior in self._calls(execution.id)
                         if prior.status == "success" for path in prior.files}
         candidates = dict(together)
         if searched:
-            candidates[first] = len(with_first)
-        pointed = select_pointer(candidates, len(with_first), already_seen, self._exists)
+            candidates[first] = support
+        pointed = select_pointer(candidates, support, already_seen, self._exists)
         if pointed is None:
             return None
         execution.alerts.append("pointer:" + pointed)
@@ -976,7 +976,7 @@ class Engine:
             file_digests={path: digest for path in files[:20]
                           if (digest := file_digest(self.project, path)) is not None},
             repeated_lookups=repeated_lookup_count(calls),
-            pointer_observed=any(a.startswith("pointer:") for a in execution.alerts),
+            pointer_observed="pointer-delivered" in execution.alerts,
             comparison_holdout=execution.holdout,
             estimated_regret=outcome.estimated_regret,
             alerts=[a for a in execution.alerts if not a.startswith(MARKERS)], verdicts=list(execution.verdicts),
