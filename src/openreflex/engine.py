@@ -630,8 +630,10 @@ class Engine:
         # about a failure seen here. A matched Reflex stays internal (ADR 0001, Phase B): its procedure is a generic
         # sequence of tool categories, and recall by prompt wording named the wrong files on real projects.
         text = render_context(task, paths, retrieved, lessons, budget, self.policy, reflex)
-        injected_text = render_context(task, paths, retrieved, lessons, budget, self.policy, procedure=False)
-        specific = task.substantial and any(lesson.kind in SPECIFIC_LESSONS for lesson, _, _ in lessons)
+        # Keep failure-specific memories for exact runtime triggers rather than
+        # charging every request for speculative prompt-similarity recall.
+        injected_text = ""
+        specific = False
         context = Context(task_id=task.id, text=text, injected_text=injected_text,
                           experience_ids=[e.id for e in experiences],
                           lesson_ids=[lesson.id for lesson, _, _ in lessons],
@@ -733,7 +735,7 @@ class Engine:
         if not task.substantial:
             return None
         history = [x for x in self.store.list("Experience", limit=self.policy.integer("engine.max_store_scan"))
-                   if x.execution_id != execution.id and not is_harness_message(x.description)]
+                   if x.execution_id != execution.id and x.status == "success" and not is_harness_message(x.description)]
         searched = not call.files
         first = call.files[0] if call.files else self._searched_file(history, arguments)
         if first is None:
@@ -742,19 +744,25 @@ class Engine:
         together: Counter = Counter()
         for experience in with_first:
             together.update(f for f in set(experience.files) if f != first)
-        pointed = [(path, count) for path, count in together.most_common() if self._exists(path)][:3]
+        from .execution_utility import select_pointer
+        already_seen = {path for prior in self._calls(execution.id)
+                        if prior.status == "success" for path in prior.files}
+        candidates = dict(together)
         if searched:
-            pointed = [(first, len(with_first))] + pointed[:2]
-        execution.alerts.append("pointer:" + "|".join(path for path, _ in pointed))
-        if not pointed:
+            candidates[first] = len(with_first)
+        pointed = select_pointer(candidates, len(with_first), already_seen, self._exists)
+        if pointed is None:
             return None
-        listed = ", ".join(f"{path} ({count} task{'s' if count != 1 else ''})" for path, count in pointed)
-        lead = ("Earlier tasks matching this search worked on" if searched
-                else f"Earlier tasks that touched {first} also worked on")
-        return f"[OpenReflex] {lead}: {listed}.{self._checks_note(with_first)}"
+        execution.alerts.append("pointer:" + pointed)
+        return f"[OpenReflex] Previously associated file (verify relevance): {pointed}"
 
     def _exists(self, path: str) -> bool:
-        return (self.project / path).is_file()  # a folder is not something to open
+        try:
+            root = self.project.resolve()
+            target = (root / path).resolve()
+            return target.is_relative_to(root) and target.is_file()
+        except (OSError, RuntimeError, ValueError):
+            return False
 
     def _searched_file(self, history: list[Experience], arguments: object) -> str | None:
         """The past file a search pattern names (by file name), the most worked on first. The pattern is not stored."""
@@ -963,7 +971,7 @@ class Engine:
             agent=execution.agent, description=task.description, task_class=task.task_class,
             strategy=outcome.chosen_strategy, status=status, elapsed_seconds=outcome.elapsed_seconds,
             tool_calls=outcome.tool_calls, output_tokens_estimate=outcome.output_tokens_estimate, files=files[:20],
-            benefited=bool(context and context.injected and (context.experience_ids or context.reflex_id)),
+            benefited=False,  # Delivery is not causal evidence of savings.
             estimated_regret=outcome.estimated_regret,
             alerts=[a for a in execution.alerts if not a.startswith(MARKERS)], verdicts=list(execution.verdicts),
             embedding=embed(task.description), created_at=now, task_mode=task.task_mode, novelty=task.novelty,
