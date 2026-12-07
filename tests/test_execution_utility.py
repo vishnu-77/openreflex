@@ -48,3 +48,34 @@ def test_repeated_lookups_reset_on_other_operations():
     edit = SimpleNamespace(category="edit", status="success", fingerprint="y")
     failed = SimpleNamespace(category="read", status="failure", fingerprint="x")
     assert repeated_lookup_count([read, read, edit, read, failed, read]) == 1
+
+
+def test_active_associations_deduplicates_and_expires(tmp_path):
+    from types import SimpleNamespace
+    from openreflex.execution_utility import active_associations, file_digest
+
+    for path in ("a.py", "b.py"):
+        (tmp_path / path).write_text(path)
+    now = 100 * 86400
+    digests = {p: file_digest(tmp_path, p) for p in ("a.py", "b.py")}
+    def experience(identifier, created_at):
+        return SimpleNamespace(execution_id=identifier, status="success",
+                               created_at=created_at, files=list(digests),
+                               file_digests=digests)
+    fresh = experience("fresh", now)
+    history = [fresh, fresh, experience("expired", 0), experience("second", now)]
+    assert active_associations(history, tmp_path, "a.py", now) == ({"b.py": 2}, 2)
+    (tmp_path / "b.py").write_text("changed")
+    assert active_associations(history, tmp_path, "a.py", now) == ({}, 2)
+
+
+def test_comparative_utility_requires_correctness_and_observations():
+    from openreflex.execution_utility import comparative_utility
+
+    pair = dict(baseline_correct=True, treatment_correct=True,
+                baseline_tokens=1000, treatment_tokens=800,
+                baseline_seconds=10, treatment_seconds=9)
+    assert comparative_utility([pair])["state"] == "insufficient"
+    assert comparative_utility([pair] * 5)["state"] == "positive_pilot"
+    assert comparative_utility([dict(pair, treatment_correct=False)] * 5)["state"] == "unqualified"
+    assert comparative_utility([dict(pair, treatment_seconds=11)] * 5)["state"] == "nonpositive"
