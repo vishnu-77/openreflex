@@ -16,13 +16,15 @@ export function Hero() {
         <div className="max-w-[40rem]">
           <p className="font-mono text-[0.8rem] text-accent">Open source, MIT licensed, runs on your machine</p>
           <h1 className="mt-5 font-serif text-[2.9rem] leading-[0.98] tracking-[-0.02em] text-ink sm:text-[4.1rem]">
-            Muscle memory for AI&nbsp;coding agents.
+            Stop making your agent think twice about the same work.
           </h1>
           <p className="mt-7 max-w-[36rem] text-[1.08rem] leading-[1.7] text-muted">
-            AI coding agents often solve the task, but not efficiently: they search the same code again, reread files,
-            retry failed commands and keep going after the evidence is in. OpenReflex learns how each task gets done,
-            recommends a more efficient path for the next one, and tells the agent when to continue, pivot or stop.
-            Everything stays on your machine.
+            OpenReflex gives coding agents local memory of what they tried and what actually passed. When a related task comes up,
+            it brings back the evidence so the agent has a better starting point.
+          </p>
+
+          <p className="mt-3 max-w-[36rem] text-[0.98rem] leading-[1.65] text-muted">
+            Repeated investigations, failed retries and rebuilt plans can mean more model turns, more tokens and longer runs.
           </p>
 
           <div className="mt-9 flex max-w-[26rem] items-center gap-3 rounded-lg bg-term py-2 pl-4 pr-2 font-mono text-[0.9rem] text-term-text">

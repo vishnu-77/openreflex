@@ -25,7 +25,7 @@ const FACTS = [
   },
   {
     title: "Runs locally",
-    body: "One SQLite file per project, no background service, and hooks that never block your agent.",
+    body: "One local SQLite file per project. The Claude Code integration can block an identical call after two failures when no edit or passing check has happened since.",
     link: { href: "#privacy", label: "How data is handled" },
   },
   {
