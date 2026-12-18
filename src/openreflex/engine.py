@@ -8,6 +8,7 @@ from collections import Counter
 from pathlib import Path
 
 from . import control, detect, learning
+from .execution_utility import active_associations, file_digest, repeated_lookup_count, select_pointer
 from .decision import DecisionSnapshot, make_snapshot, render_paths, render_recap, render_trace, render_why
 from .models import (HARNESS_MESSAGE, VERIFIED_LEVELS, CandidatePath, Context, Execution, Experience, Lesson, Outcome,
                      ProjectReflex, Status, Task, ToolCall, ambient_text, evidence_level_of, is_harness_message, uid)
@@ -30,7 +31,7 @@ UNTRACKED = "(task started without a captured prompt)"
 # Lessons about a concrete failure seen in this project; the other kinds are generic advice.
 SPECIFIC_LESSONS = {"resolution", "failure-loop"}
 # Execution.alerts markers that are not alert kinds.
-MARKERS = ("retry:", "fix:", "pointer:")
+MARKERS = ("retry:", "fix:", "pointer:", "pointer-scope:", "pointer-state:", "pointer-delivered")
 
 
 def is_substantial(prompt: str) -> bool:
@@ -118,7 +119,12 @@ class Engine:
         if execution.pending_context or execution.pending_alert:
             execution.pending_context, execution.pending_alert = False, None
             self.store.put(execution)
-        return "\n\n".join(parts + ([message] if message else [])) or None
+        result = "\n\n".join(parts + ([message] if message else [])) or None
+        if result:
+            if "[OpenReflex] Previously associated file (verify relevance): " in result:
+                execution.alerts.append("pointer-delivered")
+            self.store.put(execution)
+        return result
 
     def take_notice(self, agent: str, session: str) -> str | None:
         """Return the newest visible recap/intervention once, advancing past ambient snapshots too."""
@@ -630,8 +636,10 @@ class Engine:
         # about a failure seen here. A matched Reflex stays internal (ADR 0001, Phase B): its procedure is a generic
         # sequence of tool categories, and recall by prompt wording named the wrong files on real projects.
         text = render_context(task, paths, retrieved, lessons, budget, self.policy, reflex)
-        injected_text = render_context(task, paths, retrieved, lessons, budget, self.policy, procedure=False)
-        specific = task.substantial and any(lesson.kind in SPECIFIC_LESSONS for lesson, _, _ in lessons)
+        # Keep failure-specific memories for exact runtime triggers rather than
+        # charging every request for speculative prompt-similarity recall.
+        injected_text = ""
+        specific = False
         context = Context(task_id=task.id, text=text, injected_text=injected_text,
                           experience_ids=[e.id for e in experiences],
                           lesson_ids=[lesson.id for lesson, _, _ in lessons],
@@ -725,7 +733,7 @@ class Engine:
         rediscovery starts. Files gone from disk are never pointed at (drift). Fires once per task; the marker
         records what was pointed at, so use can be measured.
         """
-        if any(a.startswith("pointer:") for a in execution.alerts):
+        if execution.holdout or any(a.startswith("pointer:") for a in execution.alerts):
             return None
         if not call.files and call.category != "search":
             return None
@@ -733,28 +741,41 @@ class Engine:
         if not task.substantial:
             return None
         history = [x for x in self.store.list("Experience", limit=self.policy.integer("engine.max_store_scan"))
-                   if x.execution_id != execution.id and not is_harness_message(x.description)]
+                   if x.execution_id != execution.id and x.status == "success" and not is_harness_message(x.description)]
         searched = not call.files
         first = call.files[0] if call.files else self._searched_file(history, arguments)
         if first is None:
             return None  # a search naming no known file: wait for the first file instead
-        with_first = [x for x in history if first in x.files]
-        together: Counter = Counter()
-        for experience in with_first:
-            together.update(f for f in set(experience.files) if f != first)
-        pointed = [(path, count) for path, count in together.most_common() if self._exists(path)][:3]
+        together, support = active_associations(history, self.project, first, self.clock())
+        already_seen = {path for prior in self._calls(execution.id)
+                        if prior.status == "success" for path in prior.files}
+        candidates = dict(together)
         if searched:
-            pointed = [(first, len(with_first))] + pointed[:2]
-        execution.alerts.append("pointer:" + "|".join(path for path, _ in pointed))
-        if not pointed:
+            candidates[first] = support
+        pointed = select_pointer(candidates, support, already_seen, self._exists)
+        if pointed is None:
             return None
-        listed = ", ".join(f"{path} ({count} task{'s' if count != 1 else ''})" for path, count in pointed)
-        lead = ("Earlier tasks matching this search worked on" if searched
-                else f"Earlier tasks that touched {first} also worked on")
-        return f"[OpenReflex] {lead}: {listed}.{self._checks_note(with_first)}"
+        from .promotion import pilot_state, scope_key
+        anchor_digest = file_digest(self.project, first)
+        target_digest = file_digest(self.project, pointed)
+        if not anchor_digest or not target_digest:
+            return None
+        scope = scope_key(execution.agent, first, pointed, anchor_digest, target_digest)
+        state = pilot_state(self.store, scope, self.clock())
+        if state == "suspended":
+            return None
+        execution.alerts.append("pointer:" + pointed)
+        execution.alerts.append("pointer-scope:" + scope)
+        execution.alerts.append("pointer-state:" + state)
+        return f"[OpenReflex] Previously associated file (verify relevance): {pointed}"
 
     def _exists(self, path: str) -> bool:
-        return (self.project / path).is_file()  # a folder is not something to open
+        try:
+            root = self.project.resolve()
+            target = (root / path).resolve()
+            return target.is_relative_to(root) and target.is_file()
+        except (OSError, RuntimeError, ValueError):
+            return False
 
     def _searched_file(self, history: list[Experience], arguments: object) -> str | None:
         """The past file a search pattern names (by file name), the most worked on first. The pattern is not stored."""
@@ -954,7 +975,6 @@ class Engine:
         if not task.substantial and not calls:
             return outcome
 
-        context = next(iter(self.store.list("Context", "task_id", task.id, limit=1)), None)
         edited = Counter(f for c in calls if c.category == "edit" and c.status == "success" for f in c.files)
         touched = Counter(f for c in calls for f in c.files)
         files = [f for f, _ in edited.most_common(10)] + [f for f, _ in touched.most_common(20) if f not in edited]
@@ -963,7 +983,12 @@ class Engine:
             agent=execution.agent, description=task.description, task_class=task.task_class,
             strategy=outcome.chosen_strategy, status=status, elapsed_seconds=outcome.elapsed_seconds,
             tool_calls=outcome.tool_calls, output_tokens_estimate=outcome.output_tokens_estimate, files=files[:20],
-            benefited=bool(context and context.injected and (context.experience_ids or context.reflex_id)),
+            benefited=False,  # Delivery is not causal evidence of savings.
+            file_digests={path: digest for path in files[:20]
+                          if (digest := file_digest(self.project, path)) is not None},
+            repeated_lookups=repeated_lookup_count(calls),
+            pointer_observed="pointer-delivered" in execution.alerts,
+            comparison_holdout=execution.holdout,
             estimated_regret=outcome.estimated_regret,
             alerts=[a for a in execution.alerts if not a.startswith(MARKERS)], verdicts=list(execution.verdicts),
             embedding=embed(task.description), created_at=now, task_mode=task.task_mode, novelty=task.novelty,

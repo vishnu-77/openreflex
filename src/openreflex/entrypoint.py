@@ -784,6 +784,54 @@ def main(argv: list[str] | None = None) -> int:
         return _reflexes(argv[1:])
     if argv[0] == "tokens":
         return _tokens(argv[1:])
+    if argv[0] == "architecture":
+        from .architecture import architecture_report
+        from .store import Store, database_path
+        project = project_root(_project_arg(argv))
+        store = Store(database_path(project))
+        try:
+            experiences = store.list("Experience", limit=1000)
+            traces = [sorted(store.find("ToolCall", execution_id=e.execution_id, limit=10000),
+                             key=lambda c: (c.started_at, c.id)) for e in experiences]
+            print(json.dumps(architecture_report(traces), indent=2))
+        finally:
+            store.close()
+        return 0
+    if argv[0] == "record-utility":
+        import argparse
+        from .promotion import record_pilot, scope_key
+        from .execution_utility import file_digest
+        from .store import Store, database_path
+        parser = argparse.ArgumentParser(prog="openreflex record-utility")
+        parser.add_argument("pairs")
+        parser.add_argument("--agent", required=True)
+        parser.add_argument("--anchor", required=True)
+        parser.add_argument("--target", required=True)
+        parser.add_argument("--project")
+        args = parser.parse_args(argv[1:])
+        project = project_root(args.project)
+        a, b = file_digest(project, args.anchor), file_digest(project, args.target)
+        if not a or not b:
+            parser.error("anchor and target must be valid project files")
+        scope = scope_key(args.agent, args.anchor, args.target, a, b)
+        with Path(args.pairs).open(encoding="utf-8") as stream:
+            pairs = json.load(stream)
+        store = Store(database_path(project))
+        try:
+            with store.transaction():
+                result = record_pilot(store, scope, pairs, time.time())
+            print(json.dumps({"scope": scope, **result}, indent=2))
+        finally:
+            store.close()
+        return 0
+    if argv[0] == "evaluate-execution":
+        from .experiments import evaluate
+        if len(argv) != 2:
+            print("usage: openreflex evaluate-execution PAIRS.json", file=sys.stderr)
+            return 2
+        with Path(argv[1]).open(encoding="utf-8") as stream:
+            print(json.dumps(evaluate(json.load(stream)), indent=2))
+        return 0
     if argv[0] == "mcp":
         project = project_root(_project_arg(argv))
         if approval(project):

@@ -244,6 +244,10 @@ class Experience(Model):
     output_tokens_estimate: int
     files: list[str] = field(default_factory=list)
     benefited: bool = False
+    file_digests: dict[str, str] = field(default_factory=dict)
+    repeated_lookups: int = 0
+    pointer_observed: bool = False
+    comparison_holdout: bool = False
     estimated_regret: float | None = None
     alerts: list[str] = field(default_factory=list)
     verdicts: list[str] = field(default_factory=list)
