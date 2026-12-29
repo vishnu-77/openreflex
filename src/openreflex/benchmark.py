@@ -154,6 +154,9 @@ def episode(agent: Agent, family: Family, index: int) -> dict:
 def run_arm(guided: bool, episodes: int, seed: int) -> list[dict]:
     rng = random.Random(seed)
     with tempfile.TemporaryDirectory() as directory:
+        for path in {file for family in FAMILIES for file in family.files}:  # hints name only files that exist
+            (Path(directory) / path).parent.mkdir(parents=True, exist_ok=True)
+            (Path(directory) / path).touch()
         clock = [1_700_000_000.0]
         engine = Engine(Path(directory), Store(Path(directory) / "bench.sqlite3"), clock=lambda: clock[0])
         try:

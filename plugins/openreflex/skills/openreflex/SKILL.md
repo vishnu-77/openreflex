@@ -1,7 +1,7 @@
 ---
 name: openreflex
-description: OpenReflex project control. Show state, enable memory, inspect Reflexes, or run diagnostics.
-argument-hint: "[approve|status|reflexes|memory|doctor|why|trace|revoke]"
+description: OpenReflex project control. Show state, enable memory, list known fixes, or run diagnostics.
+argument-hint: "[approve|status|fixes|memory|doctor|why|trace|revoke]"
 user-invocable: true
 disable-model-invocation: true
 allowed-tools: Bash

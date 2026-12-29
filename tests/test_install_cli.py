@@ -88,7 +88,7 @@ def test_plugin_hook_files_match_installer_definitions():
     assert "name: openreflex" in skill
     assert "user-invocable: true" in skill
     assert "disable-model-invocation: true" in skill
-    assert 'argument-hint: "[approve|status|reflexes|memory|doctor|why|trace|revoke]"' in skill
+    assert 'argument-hint: "[approve|status|fixes|memory|doctor|why|trace|revoke]"' in skill
     assert "OPENREFLEX_CONTROL_REQUEST: $ARGUMENTS" in skill
     assert "launcher.cjs" in skill and " control " in skill and "--request" in skill
     assert "global `openreflex` executable" in skill

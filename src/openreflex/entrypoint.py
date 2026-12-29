@@ -22,7 +22,7 @@ from .claude_ui import configure_statusline, remove_orphaned_statusline, remove_
 from .project import approval, approve, log_error, project_root, register_session
 from .project_memory import ensure_background_refresh, load_snapshot, read_state, run_worker, update_state
 from .privacy import categorize, file_paths
-from .reflex_index import EVIDENCE_REFRESH_SECONDS, session_facts, sync_counts
+from .counts import EVIDENCE_REFRESH_SECONDS, session_facts, sync_counts
 from .tui import claude_project_from_stdin, dashboard, statusline
 
 PROMPT_EVENTS = {"UserPromptSubmit"}
@@ -52,7 +52,7 @@ CONTROL_SESSION_TTL_SECONDS = 600
 CONTROL_PROMPT = re.compile(r"^\s*/openreflex(?::openreflex)?(?:\s|$)", re.I)
 CONTROL_NATURAL = re.compile(
     r"^\s*(?:please\s+)?(?:enable|disable)\s+openreflex(?:\s+for)?\s+(?:this|the|current)\s+project[.!]?\s*$"
-    r"|^\s*(?:please\s+)?(?:run\s+)?openreflex\s+(?:approve|revoke|status|doctor|why|trace|reflexes|memory)[.!]?\s*$",
+    r"|^\s*(?:please\s+)?(?:run\s+)?openreflex\s+(?:approve|revoke|status|doctor|why|trace|fixes|memory)[.!]?\s*$",
     re.I,
 )
 
@@ -80,7 +80,7 @@ def _is_openreflex_control_tool(payload: dict) -> bool:
         return False
     return bool(
         re.search(r"runtime[/\\]launcher\.cjs[^\n]*\bcontrol\b", command, re.I)
-        or re.search(r"(^|[;&|]\s*)openreflex\s+(?:approve|revoke|status|doctor|why|trace|reflexes|memory)\b", command, re.I)
+        or re.search(r"(^|[;&|]\s*)openreflex\s+(?:approve|revoke|status|doctor|why|trace|fixes|memory)\b", command, re.I)
     )
 
 
@@ -236,8 +236,6 @@ def _merge_notice(output: str, notice: str) -> str:
 
 def _prompt_state(project: Path, output: str, project_context: str | None) -> None:
     experiences = 0
-    reflex_name = None
-    reflex_state = None
     previous_task = read_state(project).get("task") or {}
     mode = str(previous_task.get("mode") or "build")
     data = _output_dict(output)
@@ -246,32 +244,13 @@ def _prompt_state(project: Path, output: str, project_context: str | None) -> No
     match = re.search(r"(\d+) similar past task", text)
     if match:
         experiences = int(match.group(1))
-    # 0.7+ Reflex context is "Reflex: <name> · learned/proven."; keep the old mode-bearing
-    # parser as a compatibility fallback for sessions that have not yet restarted after an upgrade.
-    match = re.search(
-        r"\[OpenReflex\]\s+Reflex:\s*([^·\n]+)\s*·\s*(candidate|learned|proven|stale)\.?",
-        text,
-        re.I,
-    )
-    if match:
-        reflex_name = match.group(1).strip()
-        reflex_state = match.group(2).lower()
-    else:
-        match = re.search(r"\[OpenReflex\]\s+Reflex:\s*([^·|\n]+)\s*·\s*(BUILD|INVESTIGATE|THINK)", text, re.I)
-        if match:
-            reflex_name = match.group(1).strip()
-            mode = match.group(2).lower()
     match = re.search(r"\[OpenReflex\]\s+(BUILD|INVESTIGATE|THINK)", text, re.I)
     if match:
         mode = match.group(1).lower()
     task = {"active": True, "mode": mode}
-    if reflex_name:
-        task["reflex"] = reflex_name
-    if reflex_state:
-        task["reflex_state"] = reflex_state
     # A new prompt is a new task surface. Do not carry the previous task's call count/activity into it.
-    phase = "recall" if experiences or reflex_name or project_context else ("investigate" if mode == "investigate" else
-                                                              "think" if mode == "think" else "watch")
+    phase = ("recall" if experiences or project_context else "investigate" if mode == "investigate" else
+             "think" if mode == "think" else "watch")
     update_state(project, phase, recall={"experiences": experiences}, task=task,
                  execution={"calls": 0}, activity={})
 
@@ -497,36 +476,13 @@ def _compact_overview(project: Path, plugin_root: str | None = None) -> int:
     )
     runtime_version = str(state.get("hook_runtime_version") or __version__)
     aligned = plugin_version == runtime_version == __version__
-    task = state.get("task") if isinstance(state.get("task"), dict) else {}
-    reflex_name = str(task.get("reflex") or "").strip()
-
-    reflex_state = "cold"
-    reflex_support = 0
-    if enabled:
-        try:
-            from .reflexes import reflex_summary
-            from .store import Store, database_path
-            store = Store(database_path(project))
-            try:
-                summary = reflex_summary(store)
-                reflex_state = str(summary["project_state"])
-                reflex_support = int(summary["project_support"])
-            finally:
-                store.close()
-        except Exception:  # noqa: BLE001 - overview must remain available if optional detail fails
-            reflex_state = "learning"
-
     state_label = "READY" if enabled and aligned else "SETUP" if not enabled else "ATTENTION"
     print(f"OPENREFLEX {__version__}                              {state_label}")
     print("")
     print(f"Project      {project.name}")
     if enabled:
         experiences = int(state.get("experiences", 0) or 0)
-        reflex_label = reflex_state if experiences else "warming"
-        print(f"Memory       {experiences} experiences · Project Reflex {reflex_label}")
-        if reflex_support:
-            print(f"Evidence     {reflex_support} supporting experience(s)")
-        print(f"Current      {reflex_name or ('Project Reflex · ' + reflex_label)}")
+        print(f"Memory       {experiences} experiences · {int(state.get('known_fixes', 0) or 0)} known fixes")
     else:
         print("Memory       not enabled")
     print(f"Runtime      {'aligned' if aligned else f'plugin {plugin_version} / runtime {runtime_version}'}")
@@ -568,14 +524,14 @@ def _control(argv: list[str]) -> int:
         return cli.main(["why", "--project", str(project)])
     if request == "trace":
         return cli.main(["trace", "--project", str(project)])
-    if request == "reflexes":
-        return _reflexes(["--project", str(project)])
+    if request == "fixes":
+        return _fixes(["--project", str(project)])
     if request == "memory":
         return _memory(["--project", str(project)])
 
     print("OPENREFLEX / COMMAND")
     print(f"  unknown     {request or '-'}")
-    print("  available   approve · status · reflexes · memory · doctor · why · trace · revoke")
+    print("  available   approve · status · fixes · memory · doctor · why · trace · revoke")
     return 2
 
 
@@ -644,45 +600,25 @@ def _memory(argv: list[str]) -> int:
 
 
 
-def _reflexes(argv: list[str]) -> int:
-    from .reflexes import display_reflexes, display_state
-    from .store import Store, database_path
+def _fixes(argv: list[str]) -> int:
+    from .engine import Engine
 
     if argv and argv[0] in {"-h", "--help"}:
-        print("usage: openreflex reflexes [--project PATH]\n")
-        print("Show the project Reflex and specialised Reflexes, including active learning.")
+        print("usage: openreflex fixes [--project PATH]\n")
+        print("Show the errors this project has fixed, where, and which check proved it.")
         return 0
     project = project_root(_project_arg(argv))
-    store = Store(database_path(project))
+    engine = Engine(project)
     try:
-        reflexes = display_reflexes(store)
+        fixes = engine.known_fixes()
     finally:
-        store.close()
-    print("OPENREFLEX / PROJECT REFLEXES")
+        engine.close()
+    print("OPENREFLEX / KNOWN FIXES")
     print(f"  project     {project}")
-    if not reflexes:
-        print("  state       warming")
-        print("  reflex      starts with the first captured experience")
-        return 0
-    for reflex in reflexes:
-        print("")
-        print(f"  {reflex.name}")
-        print(f"    state     {display_state(reflex)}")
-        print(f"    evidence  {reflex.success_count} successful / {reflex.verified_count} verified")
-        if reflex.family == "project-root":
-            print("    scope     whole project · cross-task · cross-mode")
-        elif reflex.family.startswith("area:"):
-            print("    scope     cross-task project area")
-        elif reflex.procedure:
-            print(f"    steps     {' -> '.join(reflex.procedure)}")
-        spine = [signal for signal in reflex.credit_graph if signal.get("spine")]
-        if spine:
-            shown = " · ".join(
-                f"{signal['action']} {float(signal['credit']):.2f}" for signal in spine[:5]
-            )
-            print(f"    credit    {shown}")
-        elif reflex.credit_graph:
-            print(f"    credit    learning from {len(reflex.credit_graph)} action signal(s)")
+    if not fixes:
+        print("  none yet    kept when a check fails with a named error, a file is edited, and the same check passes")
+    for lesson, tasks in fixes:
+        print(f"  - {lesson.text}" + (f" ({tasks} tasks)" if tasks > 1 else ""))
     return 0
 
 
@@ -773,8 +709,8 @@ def main(argv: list[str] | None = None) -> int:
         return _tui(argv[1:])
     if argv[0] == "memory":
         return _memory(argv[1:])
-    if argv[0] == "reflexes":
-        return _reflexes(argv[1:])
+    if argv[0] == "fixes":
+        return _fixes(argv[1:])
     if argv[0] == "tokens":
         return _tokens(argv[1:])
     if argv[0] == "mcp":

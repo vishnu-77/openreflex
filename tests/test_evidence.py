@@ -11,7 +11,7 @@ from openreflex.engine import Engine
 from openreflex.metrics import MIN_HOLDOUT_SIDE, _typical_change, evidence
 from openreflex.project import approve
 from openreflex.project_memory import read_state, update_state
-from openreflex.reflex_index import EVIDENCE_REFRESH_SECONDS, sync_counts
+from openreflex.counts import EVIDENCE_REFRESH_SECONDS, sync_counts
 from openreflex.store import Store
 
 from .test_holdout_pipeline import holdout, run_task

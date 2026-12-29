@@ -10,12 +10,11 @@ from pathlib import Path
 from . import control, detect, learning
 from .decision import DecisionSnapshot, make_snapshot, render_paths, render_recap, render_trace, render_why
 from .models import (HARNESS_MESSAGE, VERIFIED_LEVELS, CandidatePath, Context, Execution, Experience, Lesson, Outcome,
-                     ProjectReflex, Status, Task, ToolCall, ambient_text, evidence_level_of, is_harness_message, uid)
+                     Status, Task, ToolCall, ambient_text, evidence_level_of, is_harness_message, uid)
 from .policy import load_policy
 from .privacy import LOOKUP_CATEGORIES, PROGRESS, VERIFICATION, categorize, error_signature, file_paths, fingerprint, redact
 from .project import is_repository
 from .routing import Budget, Limits, budget_for, candidates, classify, embed, limits_from_env, similarity, task_mode
-from .reflexes import compile_for_experience, families_for_experience, match_reflex, recompile_families
 from .store import Store, database_path
 
 FOLLOW_UP = re.compile(r"^\s*(yes|no|ok(ay)?|thanks|thank you|continue|go on|go ahead|proceed|sure|lgtm|do it|"
@@ -81,17 +80,10 @@ class Engine:
                 context = self._describe(current, prompt, now)
                 execution = current
             else:
-                family_hints: set[str] | None = None
                 if current is not None:
                     if current.ended_at is None:
                         self._finalize(current)
-                    if is_contextual_continuation(prompt):
-                        previous = next(iter(self.store.find("Experience", execution_id=current.id, limit=1)), None)
-                        if previous is not None:
-                            family_hints = set(families_for_experience(previous))
-                execution, context = self._start(
-                    agent, session, prompt, now, substantial=is_substantial(prompt), family_hints=family_hints
-                )
+                execution, context = self._start(agent, session, prompt, now, substantial=is_substantial(prompt))
             execution.pending_context = context.injected and not can_inject
             self.store.put(execution)
         return ambient_text(context) if context.injected and can_inject else None
@@ -187,9 +179,6 @@ class Engine:
             calls = self._calls(execution.id)
             if not success:
                 self.store.link(execution.id, "failed_with", call.id)
-            else:
-                for failed, resolver in learning.resolutions(calls):
-                    self.store.link(failed.id, "resolved_by", resolver.id)
             notes = (self._pointer(execution, call, arguments) if success else self._known_fix(execution, call),
                      self._alert(execution, calls, now))
             message = self._deliver(execution, " ".join(note for note in notes if note) or None, deliverable)
@@ -399,16 +388,14 @@ class Engine:
     def forget_experience(self, experience_id: str) -> dict[str, int]:
         """Delete one past task and everything learned from it; returns how many nodes of each kind were removed.
 
-        Derived memory is recomputed from what remains (ADR 0001, deletion): the Reflexes of the task's families,
-        and other tasks' recall records that pointed at it. Forgetting an id that is already gone raises and
-        changes nothing.
+        Its known fixes go with it, and other tasks' recall records stop pointing at it (ADR 0001, deletion).
+        Forgetting an id that is already gone raises and changes nothing.
         """
         with self.store.transaction():
             experience = self.store.get(experience_id) if self.store.exists(experience_id) else None
             if not isinstance(experience, Experience):
                 raise ValueError("Unknown experience id")
             removed: Counter = Counter()
-            families: set[str] = set()
             forgotten: set[str] = set()
 
             def drop(node) -> None:
@@ -421,7 +408,6 @@ class Engine:
                 for outcome in self.store.find("Outcome", execution_id=execution.id):
                     drop(outcome)
                 for item in self.store.find("Experience", execution_id=execution.id):
-                    families.update(families_for_experience(item))
                     forgotten.add(item.id)
                     for lesson in self.store.list("Lesson", "experience_id", item.id):
                         drop(lesson)
@@ -438,9 +424,6 @@ class Engine:
                 if forgotten & set(context.experience_ids):
                     context.experience_ids = [i for i in context.experience_ids if i not in forgotten]
                     self.store.put(context)
-            dropped = recompile_families(self.store, families, self.clock())["reflexes_dropped"]
-            if dropped:
-                removed["ProjectReflex"] += dropped
         return dict(removed)
 
     def preview(self, description: str) -> str:
@@ -546,7 +529,7 @@ class Engine:
         grouped: dict[str, list[Lesson]] = {}
         for experience in experiences:
             for lesson in self.store.list("Lesson", "experience_id", experience.id):
-                if learning.is_specific(lesson):  # older histories hold lessons that are not
+                if learning.is_specific(lesson) and (lesson.kind != "resolution" or self._fix_files(lesson)):
                     grouped.setdefault(lesson.key, []).append(lesson)
         ranked = []
         for items in grouped.values():
@@ -596,20 +579,15 @@ class Engine:
         return similar if len(similar) >= minimum else same
 
     def _start(self, agent: str, session: str, description: str, now: float,
-               substantial: bool, limits: Limits | None = None,
-               family_hints: set[str] | None = None) -> tuple[Execution, Context]:
+               substantial: bool, limits: Limits | None = None) -> tuple[Execution, Context]:
         task_class = classify(description)
         task = Task(description=redact(description, 1000), task_class=task_class, session_id=session,
                     agent=agent, started_at=now, substantial=substantial, task_mode=task_mode(task_class))
         limits = limits or limits_from_env()
-        matched = match_reflex(
-            self.store, task.description, task.task_mode, task.task_class, family_hints=family_hints
-        )
-        reflex = matched[0] if matched else None
         paths = candidates(task.id, task.task_class, self._evidence(task.task_class, task.description), limits,
                            self.policy, task_mode_name=task.task_mode)
         execution = Execution(task_id=task.id, agent=agent, session_id=session, recommended_path_id=paths[0].id,
-                              started_at=now, last_progress_at=now, reflex_id=reflex.id if reflex else None,
+                              started_at=now, last_progress_at=now,
                               holdout=substantial and self._held_out(session, task.description))
         retrieved, task.novelty = self._recall(task)
         self._set_budget(execution, self._widened(budget_for(paths[0], limits, self.policy), task.novelty))
@@ -619,7 +597,7 @@ class Engine:
             self.store.link(path.id, "recommended_for", task.id)
         self.store.put(execution)
         self.store.link(task.id, "caused", execution.id)
-        context = self._write_context(task, paths, self._budget(execution), reflex, retrieved, execution.holdout)
+        context = self._write_context(task, paths, self._budget(execution), retrieved, execution.holdout)
         self.store.link(execution.id, "used", context.id)
         execution.context_tokens = self._injected_context_tokens(context)
         if substantial:
@@ -640,8 +618,6 @@ class Engine:
         for node in self.store.list("CandidatePath", "task_id", task.id) + self.store.list("Context", "task_id", task.id):
             self.store.delete(node.id)
         limits = limits or limits_from_env()
-        matched = match_reflex(self.store, task.description, task.task_mode, task.task_class)
-        reflex = matched[0] if matched else None
         paths = candidates(task.id, task.task_class, self._evidence(task.task_class, task.description), limits,
                            self.policy, task_mode_name=task.task_mode)
         for path in paths:
@@ -649,10 +625,9 @@ class Engine:
             self.store.link(path.id, "recommended_for", task.id)
         execution.recommended_path_id = paths[0].id
         execution.chosen_path_id, execution.chosen_inferred = None, False
-        execution.reflex_id = reflex.id if reflex else None
         execution.holdout = task.substantial and self._held_out(execution.session_id, task.description)
         self._set_budget(execution, self._widened(budget_for(paths[0], limits, self.policy), task.novelty))
-        context = self._write_context(task, paths, self._budget(execution), reflex, retrieved, execution.holdout)
+        context = self._write_context(task, paths, self._budget(execution), retrieved, execution.holdout)
         execution.context_tokens = self._injected_context_tokens(context)
         if task.substantial:
             self._record_decision(execution, "start", "recommend", paths[0], paths, now,
@@ -663,22 +638,19 @@ class Engine:
         return context
 
     def _write_context(self, task: Task, paths: list[CandidatePath], budget: Budget | None = None,
-                       reflex: ProjectReflex | None = None,
                        retrieved: list[tuple[Experience, float]] | None = None, holdout: bool = False) -> Context:
         if retrieved is None:
             retrieved = self.retrieve(task.description, task.task_class) if task.substantial else []
         experiences = [e for e, _ in retrieved]
         lessons = self.lessons(experiences)
         # Injected text is re-read on every later API call, so inject only what is specific to this task: a lesson
-        # about a failure seen here. A matched Reflex stays internal (ADR 0001, Phase B): its procedure is a generic
-        # sequence of tool categories, and recall by prompt wording named the wrong files on real projects.
-        text = render_context(task, paths, retrieved, lessons, budget, self.policy, reflex)
+        # about a failure seen here (ADR 0001, Phase B).
+        text = render_context(task, paths, retrieved, lessons, budget, self.policy)
         injected_text = render_context(task, paths, retrieved, lessons, budget, self.policy, procedure=False)
         specific = task.substantial and any(lesson.kind in SPECIFIC_LESSONS for lesson, _, _ in lessons)
         context = Context(task_id=task.id, text=text, injected_text=injected_text,
                           experience_ids=[e.id for e in experiences],
                           lesson_ids=[lesson.id for lesson, _, _ in lessons],
-                          reflex_id=reflex.id if reflex else None,
                           injected=specific and not holdout, held_out=specific and holdout)
         self.store.put(context)
         for experience in experiences:
@@ -705,18 +677,11 @@ class Engine:
         task = self._task(execution)
         if experiences is None:  # task start passes what it just retrieved instead of scanning the store again
             experiences = self.retrieve(task.description, task.task_class) if task.substantial else []
-        reflex_name = None
-        if execution.reflex_id:
-            try:
-                reflex_name = self.store.get_reflex(execution.reflex_id).name
-            except ValueError:
-                pass
         snapshot = make_snapshot(now=now, phase=phase, action=action, best=best, paths=paths,
                                  experiences=experiences, policy=self.policy, context_tokens=context_tokens,
                                  budget_used=budget_used, event=event, actual_tool_calls=actual_tool_calls,
                                  actual_tokens=actual_tokens, elapsed_seconds=elapsed_seconds, outcome=outcome,
-                                 expected_regret=expected_regret, model_tokens=model_tokens, token_usage=token_usage,
-                                 reflex_name=reflex_name)
+                                 expected_regret=expected_regret, model_tokens=model_tokens, token_usage=token_usage)
         if note:
             snapshot = DecisionSnapshot.from_dict({**snapshot.as_dict(), "note": note})
         if not task.substantial or (phase == "complete" and outcome == "unknown"):
@@ -748,21 +713,46 @@ class Engine:
         return (f"OpenReflex: this exact {name} call already failed {len(failures)}x with \"{signature}\" and nothing "
                 "has changed since. Change the input or approach before retrying.")
 
+    def _fix_files(self, lesson: Lesson) -> list[str]:
+        """Where a proven fix was made, while those files still exist; a fix that no longer applies has none."""
+        edits = [self.store.get(i) for i in lesson.evidence_ids[3:] if self.store.exists(i)]
+        files = list(dict.fromkeys(path for edit in edits for path in edit.files))
+        return files if all(self._exists(path) for path in files) else []
+
+    def known_fixes(self) -> list[tuple[Lesson, int]]:
+        """Proven fixes that still apply, newest first, each with the number of tasks that made it."""
+        lessons = self.store.list("Lesson", "kind", "resolution", limit=self.policy.integer("engine.max_store_scan"))
+        held = [lesson for lesson in lessons if learning.is_specific(lesson) and self._fix_files(lesson)]
+        held.sort(key=lambda lesson: -self.store.get(lesson.evidence_ids[2]).started_at)  # when its check passed
+        seen = Counter(lesson.text for lesson in held)
+        newest: dict[str, Lesson] = {}
+        for lesson in held:
+            newest.setdefault(lesson.text, lesson)
+        return [(lesson, seen[text]) for text, lesson in newest.items()]
+
     def _known_fix(self, execution: Execution, call: ToolCall) -> str | None:
         """On the first failure with an error this project has resolved before, say what resolved it."""
         signature = call.error_signature
-        if not signature or signature in {f"{call.category} failed", "no completion observed"}:
-            return None  # generic fallbacks match every failure of a kind, not this error
+        if not signature or learning.GENERIC_ERROR.fullmatch(signature):
+            return None
         marker = "fix:" + hashlib.sha256(signature.encode()).hexdigest()[:12]
         if marker in execution.alerts:
             return None
-        known = next((item for item in self.store.list("Lesson", "kind", "resolution",
-                                                       limit=self.policy.integer("engine.max_store_scan"))
-                      if f"\"{signature}\"" in item.text and learning.is_specific(item)), None)
-        if known is None:
+        known = next((lesson for lesson, _ in self.known_fixes() if lesson.text.startswith(f"\"{signature}\" (from ")), None)
+        if known is None or self._goes_unused(marker, signature, set(self._fix_files(known))):
             return None
         execution.alerts.append(marker)
         return f"OpenReflex: this error was resolved before in this project: {known.text}"
+
+    def _goes_unused(self, marker: str, signature: str, files: set[str], shown_enough: int = 3) -> bool:
+        """Whether a fix was shown several times and no task ever went on to one of its files."""
+        used = []
+        for run in self.store.list("Execution", limit=self.policy.integer("engine.max_store_scan")):
+            if marker in run.alerts and not run.holdout:
+                calls = self._calls(run.id)
+                failed = next((i for i, c in enumerate(calls) if c.error_signature == signature), len(calls))
+                used.append(any(files & set(c.files) for c in calls[failed + 1:]))
+        return len(used) >= shown_enough and not any(used)
 
     def _pointer(self, execution: Execution, call: ToolCall, arguments: object = None) -> str | None:
         """After the first file a task touches, the files earlier tasks worked on together with it (ADR 0001, Phase B).
@@ -1010,7 +1000,7 @@ class Engine:
             agent=execution.agent, description=task.description, task_class=task.task_class,
             strategy=outcome.chosen_strategy, status=status, elapsed_seconds=outcome.elapsed_seconds,
             tool_calls=outcome.tool_calls, output_tokens_estimate=outcome.output_tokens_estimate, files=files[:20],
-            benefited=bool(context and context.injected and (context.experience_ids or context.reflex_id)),
+            benefited=bool(context and context.injected and context.experience_ids),
             estimated_regret=outcome.estimated_regret,
             alerts=[a for a in execution.alerts if not a.startswith(MARKERS)], verdicts=list(execution.verdicts),
             embedding=embed(task.description), created_at=now, task_mode=task.task_mode, novelty=task.novelty,
@@ -1021,11 +1011,12 @@ class Engine:
         self.store.link(outcome.id, "caused", experience.id)
         for old in self.store.list("Lesson", "experience_id", experience.id):
             self.store.delete(old.id)
-        pairs = learning.resolutions(calls)
-        for failed, resolver in pairs:
-            self.store.link(failed.id, "resolved_by", resolver.id)
+        fixes = learning.proven_fixes(calls)
+        for failed, _, edits in fixes:
+            for edit in edits:
+                self.store.link(failed.id, "resolved_by", edit.id)
         learned = []
-        for lesson in learning.extract_lessons(experience, calls, pairs, execution.alerts):
+        for lesson in learning.extract_lessons(experience, calls, fixes, execution.alerts):
             self.store.put(lesson)
             self.store.link(experience.id, "caused", lesson.id)
             if lesson.kind == "resolution":
@@ -1034,7 +1025,6 @@ class Engine:
         if learned and last and last.get("phase") == "complete":
             last["note"] = "learned → " + learned[0].rstrip(".")
             self.store.put(execution)
-        compile_for_experience(self.store, experience, now)
         return outcome
 
     def _has_known_fix(self, execution: Execution) -> bool:
@@ -1049,11 +1039,9 @@ class Engine:
         files: list[str] = []
         for lesson_id in context.lesson_ids:
             lesson = self.store.get(lesson_id) if self.store.exists(lesson_id) else None
-            if lesson is None or lesson.kind != "resolution" or len(lesson.evidence_ids) < 2:
+            if lesson is None or lesson.kind != "resolution":
                 continue
-            fixer = lesson.evidence_ids[-1]  # evidence is [experience, failed call, fixing call]
-            if self.store.exists(fixer):
-                files += [f for f in self.store.get(fixer).files if f not in files and self._exists(f)]
+            files += [f for f in self._fix_files(lesson) if f not in files]
         if not files:
             return ""
         return f"OpenReflex context → likely {', '.join(files[:2])} · {best.strategy} recommended"
@@ -1061,43 +1049,23 @@ class Engine:
 
 def render_context(task: Task, paths: list[CandidatePath], retrieved: list[tuple[Experience, float]],
                    lessons: list[tuple[Lesson, float, int]], budget: Budget | None = None, policy=None,
-                   reflex: ProjectReflex | None = None, procedure: bool = True) -> str:
+                   procedure: bool = True) -> str:
     """The context text. procedure=False leaves out the generic working approach (what the model is handed)."""
     cfg = policy or load_policy()
     experiences = [e for e, _ in retrieved]
     succeeded = sum(e.status == "success" for e in experiences)
     best = paths[0]
-    if reflex is not None:
-        lines = [f"[OpenReflex] Reflex: {reflex.name} · {reflex.state}."]
-        if reflex.family.startswith("area:"):
-            lines.append("Project-area memory: related work in this component has been seen across task types.")
-        elif reflex.procedure:
-            lines.append("Procedure: " + " -> ".join(reflex.procedure))
-            spine = [signal for signal in reflex.credit_graph if signal.get("spine")]
-            if spine:
-                lines.append(
-                    "Attribution: comparative execution evidence retained "
-                    + " -> ".join(str(signal["action"]) for signal in spine[:5])
-                    + "."
-                )
-        lines.append(f"Evidence: {reflex.success_count} successful / {reflex.verified_count} with a check seen passing.")
-        text = "\n".join(lines)
-        max_chars = cfg.integer("context.reflex_max_chars")
-        return text if len(text) <= max_chars else text[: max_chars - 1] + "..."
-    else:
-        recall = ("Novel task for this project: no similar past work. Explore before editing; budget widened."
-                  if task.novelty == "novel" else
-                  f"{len(experiences)} similar past task(s) here, {succeeded} succeeded.")
-        lines = [f"[OpenReflex] {task.task_mode.upper()} · {task.task_class} | {recall}"]
-        if procedure:
-            lines.append("Working approach: " + " -> ".join(best.steps))
+    recall = ("Novel task for this project: no similar past work. Explore before editing; budget widened."
+              if task.novelty == "novel" else f"{len(experiences)} similar past task(s) here, {succeeded} succeeded.")
+    lines = [f"[OpenReflex] {task.task_mode.upper()} · {task.task_class} | {recall}"]
+    if procedure:
+        lines.append("Working approach: " + " -> ".join(best.steps))
     if budget is not None:
         lines.append(f"Budget: ~{budget.tool_calls:.0f} tool calls, ~{budget.seconds / 60:.0f} min, "
                      f"~{budget.context_tokens / 1000:.0f}k tokens of tool output"
                      + (" (your limit)." if budget.source == "limit" else "."))
     # No "likely files": on real sessions 5% of suggested files were ever opened, and every line is re-read per call.
-    # Strategy lessons remain internal routing evidence. Normal context presents project Reflexes,
-    # not bootstrap strategy names such as inspect-first/test-first.
+    # Strategy lessons remain internal routing evidence.
     shown = [item for item in lessons if item[0].kind not in {"files", "strategy"}]
     if shown:
         lines.append("Lessons:")

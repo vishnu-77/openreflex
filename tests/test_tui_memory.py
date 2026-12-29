@@ -84,29 +84,6 @@ def test_new_prompt_resets_previous_task_activity_and_calls(project):
     assert state["task"] == {"active": True, "mode": "build"}
 
 
-def test_prompt_state_captures_current_project_reflex_format_without_exposing_backend_paths(project):
-    output = json.dumps({
-        "hookSpecificOutput": {
-            "hookEventName": "UserPromptSubmit",
-            "additionalContext": "[OpenReflex] Reflex: Helm values change · learned.\n"
-                                  "Procedure: Inspect values.yaml -> Update values.yaml -> Run validation\n"
-                                  "Evidence: 2 successful / 1 verified project run(s).\n",
-        }
-    })
-
-    _prompt_state(project, output, None)
-    state = read_state(project)
-
-    assert state["task"]["reflex"] == "Helm values change"
-    assert state["task"]["reflex_state"] == "learned"
-    assert state["task"]["mode"] == "build"
-    text = dashboard(project, colour=False)
-    assert "name             Helm values change" in text
-    assert "state            learned" in text
-    assert "suggested path" not in text
-    assert "alternatives" not in text
-
-
 def test_verification_continuation_stays_in_verify_instead_of_remember(project):
     output = json.dumps({
         "hookSpecificOutput": {
@@ -188,7 +165,7 @@ def test_dashboard_is_readable_without_colour(project):
     (project / "Chart.yaml").write_text("apiVersion: v2\nname: demo\n", encoding="utf-8")
     build_snapshot(project)
     update_state(project, "recall", recall={"experiences": 2},
-                 task={"reflex": "Repository architecture review", "active": True, "mode": "investigate"},
+                 task={"active": True, "mode": "investigate"},
                  activity={"label": "SEARCH", "status": "running"})
 
     text = dashboard(project, colour=False)
@@ -198,7 +175,6 @@ def test_dashboard_is_readable_without_colour(project):
     assert "RUNTIME" in text
     assert "PROJECT MEMORY" in text
     assert "EXECUTION MEMORY" in text
-    assert "Repository architecture review" in text
     assert "2 related" in text
     assert "activity         SEARCH" in text
     assert "\x1b[" not in text

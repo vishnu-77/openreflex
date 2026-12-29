@@ -64,6 +64,8 @@ Each memory has an explicit lifecycle: **created → consolidated → recalled �
 
 - **Created** only from tasks a person asked for (machine messages excluded), with provenance.
 - **Consolidated** into Reflexes and file support with dependency links back to their source experiences.
+  *Changed 2026-12-29: both were removed. Reflexes were never shown to the agent after 0.11.0, and of 275 stored on one
+  real history only 2 named a file. Known fixes, each proven by a passing check, take their place (issue #61).*
 - **Recalled** only when specific (a file pointer, a check, a known fix). Generic procedures are not injected.
 - **Invalidated** when the code no longer supports the claim (see 3). That is distinct from deletion.
 - **Decayed** when recalls keep going unused, or newer verified evidence contradicts them.

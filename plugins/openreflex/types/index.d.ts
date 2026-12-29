@@ -27,11 +27,7 @@ export type ReflexState = {
   experiences?: number
   lessons?: number
   facts?: number
-  reflexes_proven?: number
-  reflexes_learning?: number
-  reflexes_learned?: number
-  project_reflex_state?: string
-  project_reflex_support?: number
+  known_fixes?: number
   verification?: string
   verified?: number
   outcome?: string

@@ -74,7 +74,7 @@ def test_the_walkthrough(project, factory, clock):
     assert done[0] == "↺ OpenReflex · COMPLETE"
     assert done[1].startswith("success · test-first · 18 calls")
     assert done[2] == ('learned → "AssertionError: expired token accepted" (from test) was resolved by an edit in '
-                       "src/auth/session.py")
+                       "src/auth/session.py; the same check then passed")
 
 
 def test_without_a_known_fix_exploration_gets_more_room(project, factory, clock):

@@ -74,7 +74,7 @@ def cmd_install(args) -> int:
     if not args.dry_run:
         print("  memory      enabled")
         print("  storage     local")
-        print("\n  [ok] reflex active")
+        print("\n  [ok] memory active")
         if args.agent == "codex":
             print("\nCodex requires one trust step: open /hooks and approve the OpenReflex entries.")
     if shutil.which("openreflex") is None:
@@ -153,14 +153,7 @@ def cmd_status(args) -> int:
     print(f"  hints: {data['evidence']['verdict']['line']}")
     print(f"  enabled: {data['enabled']}   agents: {', '.join(data['engagement']['agents']) or '-'}")
     print(f"  tasks: {data['engagement']['tasks']}   experiences: {data['engagement']['experiences']}   lessons: {data['lessons']}")
-    reflexes = data["project_reflexes"]
-    print(f"  project reflex: {reflexes['project_state']} · {reflexes['project_support']} supporting experience(s)")
-    specialised = []
-    for key in ("learning", "learned", "proven", "stale"):
-        count = int(reflexes.get(key, 0) or 0)
-        if count:
-            specialised.append(f"{count} {key}")
-    print("  specialised reflexes: " + (" / ".join(specialised) if specialised else "learning from project evidence"))
+    print(f"  known fixes: {data['known_fixes']}")
     print(f"  first session captured: {data['activation']['first_session_captured']}   "
           f"seconds to first task: {data['activation']['seconds_to_first_task']}")
     print(f"  tasks that used prior experience: {reuse['benefit_rate']}")
@@ -445,7 +438,7 @@ def cmd_benchmark(args) -> int:
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="openreflex", description="Ambient execution intelligence for coding agents.",
-        epilog="Also available: tui, memory, reflexes, tokens, statusline (run `openreflex <name> --help` for details).",
+        epilog="Also available: tui, memory, fixes, tokens, statusline (run `openreflex <name> --help` for details).",
     )
     parser.add_argument("--version", action="version", version=__version__)
     sub = parser.add_subparsers(dest="command", required=True)

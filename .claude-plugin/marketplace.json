@@ -1,6 +1,6 @@
 {
   "name": "openreflex",
-  "description": "OpenReflex: ambient project muscle memory for AI coding agents.",
+  "description": "OpenReflex: local project memory for AI coding agents.",
   "owner": {
     "name": "vishnu-77"
   },
@@ -8,7 +8,7 @@
     {
       "name": "openreflex",
       "source": "./plugins/openreflex",
-      "description": "Ambient project muscle memory: lifecycle hooks learn and reuse project Reflexes automatically."
+      "description": "Local project memory: records what worked, and hands back the files, checks and fixes a task needs."
     }
   ]
 }

@@ -12,7 +12,7 @@ import pytest
 from openreflex.engine import Engine
 from openreflex.project import approve
 from openreflex.project_memory import read_state, state_path, update_state
-from openreflex.reflex_index import sync_counts
+from openreflex.counts import sync_counts
 from openreflex.store import Store
 
 from .test_hooks import call, seed_experience
@@ -56,7 +56,7 @@ def test_state_file_has_what_the_pane_shows(project):
     assert raw["phase"] == "watch"
     assert isinstance(raw["updated_at"], float)
     assert {"label", "status", "target"} <= set(raw["activity"])
-    for count in ("experiences", "lessons", "reflexes_proven", "reflexes_learning", "verified"):
+    for count in ("experiences", "lessons", "known_fixes", "verified"):
         assert isinstance(raw[count], int), count
     assert read_state(project) == raw
 

@@ -7,6 +7,12 @@ All notable changes to OpenReflex are listed here. Versions follow [Semantic Ver
 - **Failed checks are no longer recorded as passed.** A test, lint or build piped through `tail` or `grep` exits 0
   even when it failed; its output is now read as well. On one real history 341 of 361 failing checks had been
   recorded as passed, so earlier "check passed" evidence can be wrong.
+- **Removed Reflexes**, with the `get_project_reflexes` MCP tool and `openreflex reflexes`. Their steps had not been shown
+  to the agent since 0.11.0, and of 275 stored on one real history only 2 named a file. Opening a project's database
+  deletes its stored Reflexes, and versions before this one can no longer read that database.
+- Known fixes are stricter: a check fails with a named error, files are edited, and the **same** check then passes. The
+  hint names those files, and stops when one is gone or when three tasks were shown it and none used it. Fixes recorded
+  by earlier versions are not shown, because nothing proves them. `openreflex fixes` lists what is known.
 - The guard that refuses a repeated failing call now lets it through after any call that may have changed a file, not
   only after a recorded edit.
 - Claude Code: after a compaction, the agent is told which files this session worked with most and how the last check

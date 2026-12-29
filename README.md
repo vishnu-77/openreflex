@@ -17,11 +17,10 @@ Without that memory, a new session can repeat the same investigation, retry the 
 | When your agent is… | What OpenReflex can bring back |
 | --- | --- |
 | Fixing a related bug | The file involved in a previous fix and the check that passed. |
-| Investigating a recurring failure | An earlier error match and the step that resolved it. |
-| Planning a familiar kind of change | A project-specific procedure from comparable work. |
+| Hitting an error this project has fixed before | The file it was fixed in, once the same check has passed after that edit. |
 | Carrying on after its context was compacted (Claude Code) | The files this session worked with most, and the last check with its result. |
 
-**For example:** Last time a build failed with a particular error, changing a fixture and running a focused test resolved it. When the same error shows up again, OpenReflex can point to that earlier resolution. The agent still checks whether it applies and runs the test on the current change.
+**For example:** Last time a build failed with a particular error, an edit to a fixture made the same build pass. When that error shows up again, OpenReflex can point to the fixture, as long as the file is still there. The agent still checks whether it applies and runs the test on the current change.
 
 OpenReflex also watches for repeated failures and stalled progress during a task. It can suggest a different approach instead of letting the same attempt run again. Guidance depends on the host: Claude Code can block an identical call after two failures if there has been no edit or passing check in between. Other integrations flag the retry.
 
@@ -86,7 +85,7 @@ With the Claude Code plugin, use `/openreflex status` and `/openreflex why` to i
 ## How it works
 
 1. **Record evidence.** Agent hooks capture tool activity and outcomes, such as a passing test after an edit or an error that a later step resolved.
-2. **Recall a relevant lesson.** When a task matches prior work, OpenReflex can supply a small amount of context instead of replaying the old session. A *Reflex* is a reusable project procedure learned from repeated work.
+2. **Recall a relevant lesson.** When a task matches prior work, OpenReflex can supply a small amount of context instead of replaying the old session. `openreflex fixes` lists the errors it knows a proven fix for.
 3. **Watch for wasted work.** During execution, OpenReflex can flag a failure loop or stalled progress and suggest whether to continue, change approach, or check in with the user.
 
 Supported agents working in the same local project can share its memory. Day-to-day capture and recall run through the integrations; the model doesn't have to remember to call a tool. [MCP diagnostics](https://openreflex.cc/docs#mcp) are separate from this default path.

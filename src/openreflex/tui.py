@@ -99,12 +99,6 @@ def statusline(project: Path, *, force_colour: bool = True) -> str:
         details.append("project changed · memory refreshing")
     elif phase == "recall":
         recall = state.get("recall") or {}
-        task = state.get("task") or {}
-        if task.get("reflex"):
-            label = str(task["reflex"])
-            if task.get("reflex_state"):
-                label += f" ({task['reflex_state']})"
-            details.append(label)
         if recall.get("experiences") is not None:
             details.append(f"{recall.get('experiences', 0)} related")
     elif phase in {"watch", "investigate", "think", "pivot"}:
@@ -204,10 +198,8 @@ def dashboard(project: Path, *, colour: bool | None = None) -> str:
               f"  known outcomes   {state.get('known_outcomes', 0)}",
               f"  verified         {state.get('verified', 0)}",
               f"  lessons          {state.get('lessons', 0)}",
-              "", "CURRENT REFLEX",
-              f"  name             {task.get('reflex') or 'Project Reflex'}",
-              f"  state            {task.get('reflex_state') or state.get('project_reflex_state') or ('learning' if state.get('experiences') else 'warming')}",
-              f"  support          {state.get('project_reflex_support', 0)} project experience(s)",
+              f"  known fixes      {state.get('known_fixes', 0)}",
+              "", "CURRENT TASK",
               f"  phase            {phase.upper()}",
               f"  mode             {str(task.get('mode') or 'build').upper()}",
               f"  recall           {recall.get('experiences', 0)} related",

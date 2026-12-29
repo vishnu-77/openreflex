@@ -24,7 +24,6 @@ budget_multiplier = 1.5
 
 [context]
 max_chars = 1400
-reflex_max_chars = 900
 chars_per_token = 4.0
 max_lessons = 4
 # Suggest /clear (to the user, never the model) when a new, unrelated task starts in a session already carrying

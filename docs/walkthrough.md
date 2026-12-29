@@ -36,7 +36,7 @@ OPENREFLEX / CONNECT
   memory      enabled
   storage     local
 
-  [ok] reflex active
+  [ok] memory active
 ```
 
 That writes Claude Code hooks and the MCP server entry for this project. Nothing else changes: you open Claude Code

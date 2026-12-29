@@ -28,7 +28,6 @@ def _snapshot(*, outcome: str, expected_regret: float | None = 0.0) -> DecisionS
         actual_tokens=7900,
         elapsed_seconds=84.0,
         outcome=outcome,
-        reflex_name="Helm values change",
     )
 
 

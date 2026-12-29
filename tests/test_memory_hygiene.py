@@ -8,7 +8,6 @@ import pytest
 from openreflex.engine import Engine
 from openreflex.models import is_harness_message
 from openreflex.project import approve
-from openreflex.reflexes import compile_for_experience
 from openreflex.store import Store
 
 from .test_holdout_pipeline import run_task
@@ -38,17 +37,6 @@ def test_harness_messages_are_recognised_with_leading_space():
     assert is_harness_message("  <task-notification> x")
     assert is_harness_message('<agent-message from="a1"> report')
     assert not is_harness_message("Fix the <task-notification> parser in the queue worker")
-
-
-def test_a_legacy_machine_record_adds_no_reflex_support(project, factory, clock):
-    approve(project)
-    run_task(project, factory, clock, "person")
-    run_task(project, factory, clock, "machine")
-    engine = factory(project)
-    make_legacy_machine_record(engine, "machine")
-    person = next(x for x in engine.store.list("Experience") if x.description != NOTIFICATION)
-    reflex = compile_for_experience(engine.store, person, clock())
-    assert reflex.support_count == 1
 
 
 def test_a_legacy_machine_record_is_never_recalled(project, factory, clock):

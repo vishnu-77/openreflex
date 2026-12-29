@@ -8,7 +8,6 @@ from pathlib import Path
 from .engine import Engine
 from .models import VERIFIED_LEVELS
 from .project_memory import load_snapshot, read_state, update_state
-from .reflexes import reflex_summary
 
 # Evidence scans the whole history, so Stop recomputes it at most this often.
 EVIDENCE_REFRESH_SECONDS = 300
@@ -16,24 +15,19 @@ EVIDENCE_REFRESH_SECONDS = 300
 
 def sync_counts(project: Path, evidence_every: float = 0) -> dict[str, object]:
     """Refresh the cached counts from the local Experience Graph."""
-    from .metrics import evidence  # metrics imports the reflex modules; import late to keep the graph acyclic
+    from .metrics import evidence  # late: most hooks need only the project facts below
 
     now = time.time()
     engine = Engine(project)
     try:
         outcomes = engine.store.count("Outcome")
-        reflexes = reflex_summary(engine.store)
         counts: dict[str, object] = {
             "experiences": engine.store.count("Experience"),
             # Rows written before evidence levels have none, so an agent's old self-report is not counted here.
             "verified": sum(engine.store.count("Outcome", "evidence_level", level) for level in sorted(VERIFIED_LEVELS)),
             "known_outcomes": outcomes - engine.store.count("Outcome", "status", "unknown"),
             "lessons": engine.store.count("Lesson"),
-            "project_reflex_state": reflexes["project_state"],
-            "project_reflex_support": reflexes["project_support"],
-            "reflexes_learning": reflexes["learning"],
-            "reflexes_learned": reflexes["learned"],
-            "reflexes_proven": reflexes["proven"],
+            "known_fixes": len(engine.known_fixes()),
         }
         if now - float(read_state(project).get("evidence_at") or 0) >= evidence_every:
             counts.update(evidence=evidence(engine), evidence_at=round(now, 3))

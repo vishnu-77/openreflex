@@ -98,15 +98,6 @@ export function verdictOf(ev: Evidence | undefined): { color: string; line: stri
   return { color: v.state === 'helping' ? 'green' : v.state === 'not_helping' ? 'red' : 'yellow', line: v.line }
 }
 
-/** Every Reflex OpenReflex has learned is a Reflex: the proven/learned split stays inside OpenReflex, not on screen. */
-export function reflexText(st: ReflexState): string {
-  const ready = (st.reflexes_proven ?? 0) + (st.reflexes_learned ?? 0)
-  const project = st.project_reflex_state === 'learned' || st.project_reflex_state === 'proven'
-    ? 'project reflex ready'
-    : st.project_reflex_state === 'stale' ? 'project reflex stale' : st.project_reflex_state ? 'project reflex learning' : ''
-  return [`${ready} reflex${ready === 1 ? '' : 'es'}`, `${n(st.reflexes_learning)} learning`, project].filter(Boolean).join(' · ')
-}
-
 const clip = (text: string, max: number): string => (text.length > max ? `${text.slice(0, max - 1)}…` : text)
 const ago = (ms: number): string => (ms < 60000 ? `${Math.max(0, Math.round(ms / 1000))} s` : `${Math.floor(ms / 60000)} min`)
 const n = (value: number | undefined): string => String(value ?? 0)
@@ -271,7 +262,7 @@ export const register: Register = on => {
           : <Text dimColor>{`Last hint · ${ago(now - last.at)} ago`}</Text>)}
         {enabled && open && last !== undefined && last.lines.slice(0, 3).map(line => <Text color="green">{clip(line, width)}</Text>)}
         {enabled && open && row('Memory', `${n(st.experiences)} stored experiences · ${n(st.lessons)} lessons · ${n(st.facts)} facts`)}
-        {enabled && open && row('Reflexes', reflexText(st))}
+        {enabled && open && row('Fixes', `${n(st.known_fixes)} known · the same check passed after the edit`)}
         {/* Counts of verified outcomes live under Checked, from the same tasks status counts; this row names the check. */}
         {enabled && open && row('Verify', `last check: ${st.verification ?? '—'}`)}
         {enabled && open && row('Now', live)}

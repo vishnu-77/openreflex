@@ -2,7 +2,7 @@
   "name": "openreflex",
   "displayName": "OpenReflex",
   "version": "0.11.1",
-  "description": "Ambient project muscle memory for AI coding agents: hooks learn and reuse project Reflexes automatically.",
+  "description": "Local project memory for AI coding agents: records what worked, and hands back the files, checks and fixes a task needs.",
   "author": {
     "name": "vishnu-77",
     "url": "https://github.com/vishnu-77"

@@ -34,6 +34,8 @@ def isolated_home(tmp_path, monkeypatch):
 def project(tmp_path):
     root = tmp_path / "repo"
     (root / ".git").mkdir(parents=True)
+    (root / "src").mkdir()
+    (root / "src/auth.py").write_text("")  # a known fix is shown only while its file exists
     return root
 
 

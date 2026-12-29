@@ -4,7 +4,7 @@ from openreflex import hooks
 from openreflex.cli import build_parser
 from openreflex.decision import render_recap
 from openreflex.engine import Engine
-from openreflex.models import Experience, Lesson
+from openreflex.models import Experience, Lesson, ToolCall
 from openreflex.policy import load_policy
 from openreflex.project import approve
 from openreflex.routing import classify, embed
@@ -69,9 +69,13 @@ def test_recap_reports_retrieved_experience_and_context_cost(engine, clock):
         created_at=clock(),
     )
     engine.store.put(prior)
+    proof = [ToolCall(execution_id=prior.execution_id, external_id=name, name=name, fingerprint=name, started_at=clock(),
+                      files=["src/auth.py"]) for name in ("failed", "passed", "edit")]
+    for item in proof:
+        engine.store.put(item)
     engine.store.put(Lesson(experience_id=prior.id, key="resolution|debug|expired", kind="resolution", task_class="debug",
                             text="\"AssertionError: expired token\" (from test) was resolved by an edit in src/auth.py.",
-                            confidence=0.6, evidence_ids=[prior.id]))
+                            confidence=0.6, evidence_ids=[prior.id, *(item.id for item in proof)]))
 
     context = engine.prompt("claude-code", "new", description)
     assert context and "src/auth.py" in context
