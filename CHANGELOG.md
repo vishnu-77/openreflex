@@ -2,6 +2,45 @@
 
 All notable changes to OpenReflex are listed here. Versions follow [Semantic Versioning](https://semver.org/).
 
+## Unreleased
+
+- **Failed checks are no longer recorded as passed.** A test, lint or build piped through `tail` or `grep` exits 0
+  even when it failed; its output is now read as well. On one real history 341 of 361 failing checks had been
+  recorded as passed, so earlier "check passed" evidence can be wrong.
+- A check counts as passed or failed only when its result was seen. The exit code is used when it is the check's own;
+  behind a pipe, `|| true` or a later command, the check's own summary decides, now also for npm, pnpm, vitest, mocha and
+  `node --test`. A check that was only started in the background, or whose output says nothing, counts as neither.
+- `openreflex install claude-code` no longer removes the hooks it has just written.
+- More secrets are masked before anything is stored: passwords in addresses, `--password X`, `Authorization` headers,
+  AWS, Slack, GitLab, npm and Google keys, and web tokens.
+- Forgetting a task also clears later tasks' texts that may quote it and overwrites the deleted rows on disk.
+  `openreflex forget --yes` says so when files are in use and could not be deleted.
+- Fewer false alarms: fewer failing tests after each edit is progress, not a loop; a repeated check after an edit is not
+  a repeat; a task that only asks for reading does not "stall"; after a message from the user a retry is allowed again.
+- A session started outside a repository is recorded once a command changes into an enabled one (`cd app && pytest`).
+- **Removed Reflexes**, with the `get_project_reflexes` MCP tool and `openreflex reflexes`. Their steps had not been shown
+  to the agent since 0.11.0, and of 275 stored on one real history only 2 named a file. Opening a project's database
+  deletes its stored Reflexes, and versions before this one can no longer read that database.
+- **Removed known fixes** ("this error was resolved before by an edit in X"), with the "learned" line and the "likely file"
+  line in the recaps. They could name the wrong file, and once the rules were strict enough to prevent that, 272 failed
+  checks on real sessions gave one fix, whose error never came back. Ones stored by earlier versions are ignored.
+  The simulated benchmark no longer assumes a file hint, and so no longer shows fewer calls, only better choices of approach.
+- The guard that refuses a repeated failing call now lets it through after any call that may have changed a file, not
+  only after a recorded edit.
+- Claude Code: after a compaction, the agent is told which files this session worked with most and how the last check
+  went. Only in a repository, and never for held-out tasks.
+- Files named in shell commands are recorded (existing project files only; the command itself is still not kept).
+- A session started outside any repository is recorded in the enabled repository it works on, not in the start folder.
+- Removed the Project Map (tracked files, symbols, dependencies, co-change links) and the per-file support counters.
+  No hint has used them since 0.10.0; only the status screens counted them. The pane, dashboard and `openreflex memory`
+  no longer show these rows, and an older project-memory file is rebuilt without them.
+- Removed code nothing called: the unused execution-state module, the old prompt-word file matching, the cold-start
+  benchmark of that matching, and several duplicate helpers.
+- Claude Code: each hook starts Python once instead of twice. The plugin remembers that its runtime has the right
+  version and asks again only after a failure.
+- The live evaluation installs the plugin runtime once, before the timed runs, and from the checkout being evaluated.
+  Earlier timings included that one-time install in every OpenReflex run.
+
 ## 0.11.1 (2026-12-03)
 
 - Claude Code: the OpenReflex pane no longer opens by itself at session start, so it takes no room from the chat.

@@ -64,7 +64,10 @@ Each memory has an explicit lifecycle: **created → consolidated → recalled �
 
 - **Created** only from tasks a person asked for (machine messages excluded), with provenance.
 - **Consolidated** into Reflexes and file support with dependency links back to their source experiences.
-- **Recalled** only when specific (a file pointer, a check, a known fix). Generic procedures are not injected.
+  *Changed 2026-12-29: both were removed. Reflexes were never shown to the agent after 0.11.0, and of 275 stored on one
+  real history only 2 named a file. Known fixes ("this error was resolved by an edit in X") were removed as well: 272 failed
+  checks on real sessions gave one that held, and its error never came back (issue #61).*
+- **Recalled** only when specific (a file pointer, a check). Generic procedures are not injected.
 - **Invalidated** when the code no longer supports the claim (see 3). That is distinct from deletion.
 - **Decayed** when recalls keep going unused, or newer verified evidence contradicts them.
 - **Deleted:** deleting an experience removes its influence from every derived Reflex, ranking and index,
@@ -124,7 +127,7 @@ it was replayed on real history, using only the tasks before each task:
 The wording-based recall picks the wrong past tasks. That is also why 0.10.0 removed "likely files", after 5% of
 them were opened. A trigger based on what the agent is actually doing works better. So Phase B became:
 
-- **Prompt time:** inject only specific lessons (known fixes, failure loops). A matched Reflex stays internal; its
+- **Prompt time:** inject only specific lessons (at first known fixes and failure loops, since 2026-12-29 only failure loops). A matched Reflex stays internal; its
   procedure is a generic sequence of tool categories. Explicit plan requests (MCP) still get the full text.
   On `togro.co`, ambient injection drops from 113 tasks to 9.
 - **Tool time:** after the first file a task touches, point to the files earlier tasks worked on together with it,

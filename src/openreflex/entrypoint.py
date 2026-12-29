@@ -19,11 +19,10 @@ from typing import Callable, TypeVar
 
 from . import __version__, cli
 from .claude_ui import configure_statusline, remove_orphaned_statusline, remove_project_integration
-from .project import approval, approve, log_error, project_root
-from .project_map import enrich_snapshot
+from .project import approval, approve, log_error, project_root, register_session
 from .project_memory import ensure_background_refresh, load_snapshot, read_state, run_worker, update_state
 from .privacy import categorize, file_paths
-from .reflex_index import refresh_evidence, reinforce_latest_execution, session_facts, sync_counts
+from .counts import EVIDENCE_REFRESH_SECONDS, session_facts, sync_counts
 from .tui import claude_project_from_stdin, dashboard, statusline
 
 PROMPT_EVENTS = {"UserPromptSubmit"}
@@ -53,7 +52,7 @@ CONTROL_SESSION_TTL_SECONDS = 600
 CONTROL_PROMPT = re.compile(r"^\s*/openreflex(?::openreflex)?(?:\s|$)", re.I)
 CONTROL_NATURAL = re.compile(
     r"^\s*(?:please\s+)?(?:enable|disable)\s+openreflex(?:\s+for)?\s+(?:this|the|current)\s+project[.!]?\s*$"
-    r"|^\s*(?:please\s+)?(?:run\s+)?openreflex\s+(?:approve|revoke|status|doctor|why|trace|reflexes|memory)[.!]?\s*$",
+    r"|^\s*(?:please\s+)?(?:run\s+)?openreflex\s+(?:approve|revoke|status|doctor|why|trace|memory)[.!]?\s*$",
     re.I,
 )
 
@@ -81,7 +80,7 @@ def _is_openreflex_control_tool(payload: dict) -> bool:
         return False
     return bool(
         re.search(r"runtime[/\\]launcher\.cjs[^\n]*\bcontrol\b", command, re.I)
-        or re.search(r"(^|[;&|]\s*)openreflex\s+(?:approve|revoke|status|doctor|why|trace|reflexes|memory)\b", command, re.I)
+        or re.search(r"(^|[;&|]\s*)openreflex\s+(?:approve|revoke|status|doctor|why|trace|memory)\b", command, re.I)
     )
 
 
@@ -237,8 +236,6 @@ def _merge_notice(output: str, notice: str) -> str:
 
 def _prompt_state(project: Path, output: str, project_context: str | None) -> None:
     experiences = 0
-    reflex_name = None
-    reflex_state = None
     previous_task = read_state(project).get("task") or {}
     mode = str(previous_task.get("mode") or "build")
     data = _output_dict(output)
@@ -247,32 +244,13 @@ def _prompt_state(project: Path, output: str, project_context: str | None) -> No
     match = re.search(r"(\d+) similar past task", text)
     if match:
         experiences = int(match.group(1))
-    # 0.7+ Reflex context is "Reflex: <name> · learned/proven."; keep the old mode-bearing
-    # parser as a compatibility fallback for sessions that have not yet restarted after an upgrade.
-    match = re.search(
-        r"\[OpenReflex\]\s+Reflex:\s*([^·\n]+)\s*·\s*(candidate|learned|proven|stale)\.?",
-        text,
-        re.I,
-    )
-    if match:
-        reflex_name = match.group(1).strip()
-        reflex_state = match.group(2).lower()
-    else:
-        match = re.search(r"\[OpenReflex\]\s+Reflex:\s*([^·|\n]+)\s*·\s*(BUILD|INVESTIGATE|THINK)", text, re.I)
-        if match:
-            reflex_name = match.group(1).strip()
-            mode = match.group(2).lower()
     match = re.search(r"\[OpenReflex\]\s+(BUILD|INVESTIGATE|THINK)", text, re.I)
     if match:
         mode = match.group(1).lower()
     task = {"active": True, "mode": mode}
-    if reflex_name:
-        task["reflex"] = reflex_name
-    if reflex_state:
-        task["reflex_state"] = reflex_state
     # A new prompt is a new task surface. Do not carry the previous task's call count/activity into it.
-    phase = "recall" if experiences or reflex_name or project_context else ("investigate" if mode == "investigate" else
-                                                              "think" if mode == "think" else "watch")
+    phase = ("recall" if experiences or project_context else "investigate" if mode == "investigate" else
+             "think" if mode == "think" else "watch")
     update_state(project, phase, recall={"experiences": experiences}, task=task,
                  execution={"calls": 0}, activity={})
 
@@ -281,7 +259,8 @@ def _activity(project: Path, payload: dict, *, status: str) -> dict:
     tool = str(payload.get("tool_name") or "")
     arguments = payload.get("tool_input") or {}
     category = categorize(tool, arguments)
-    paths = file_paths(arguments, project)
+    cwd = payload.get("cwd")
+    paths = file_paths(arguments, project, Path(cwd) if isinstance(cwd, str) and cwd else None)
     activity = {
         "category": category,
         "label": ACTIVITY_LABELS.get(category, "TOOL"),
@@ -372,7 +351,7 @@ def _stop_state(project: Path, agent: str, session: str, output: str, payload: d
     match = re.search(r"(?:COMPLETE|FAILED|UNVERIFIED|FINISHED)\s*\n\s*([^\s·]+)", notice)
     if match:
         outcome = match.group(1)
-    reinforce_latest_execution(project, agent, session)
+    sync_counts(project, EVIDENCE_REFRESH_SECONDS)
     task["active"] = False
     update_state(project, "remember", outcome=outcome, execution={}, task=task, activity={})
 
@@ -412,9 +391,11 @@ def _hook(argv: list[str]) -> int:
 
     if enabled and event in SESSION_EVENTS:
         if agent == "claude-code":
-            _best_effort("configure statusline", lambda: configure_statusline(project), "unavailable")
+            # The plugin replaces hooks kept in the project's own settings; without it those are the ones running now.
+            from_plugin = bool(os.environ.get("OPENREFLEX_PLUGIN_VERSION"))
+            _best_effort("configure statusline", lambda: configure_statusline(project if from_plugin else None), "unavailable")
             def _tokens_start():
-                from .usage import configured, ensure_receiver, register_session
+                from .usage import configured, ensure_receiver
                 register_session(project, session)
                 active = ensure_receiver() if configured() else False
                 update_state(project, token_tracking="active" if active else "off")
@@ -447,7 +428,6 @@ def _hook(argv: list[str]) -> int:
                                              agent=agent, session=session), None)
     elif enabled and event in STOP_EVENTS:
         _best_effort("reinforce outcome", lambda: _stop_state(project, agent, session, output, payload), None)
-        _best_effort("refresh evidence", lambda: refresh_evidence(project), False)
 
     output = _best_effort("move notice to pane", lambda: notice_to_pane(project, output, enabled), output)
     if output:
@@ -462,12 +442,15 @@ def _statusline() -> int:
     if _best_effort("orphaned statusline", remove_orphaned_statusline, False):
         return 0
     hinted = claude_project_from_stdin(raw)
-    project = project_root(hinted)
+    project = project_root(hinted, hook_session=str(_payload(raw).get("session_id") or ""))
     print(statusline(project, force_colour=True))
     return 0
 
 
 def _tui(argv: list[str]) -> int:
+    if argv and argv[0] in {"-h", "--help"}:
+        print("usage: openreflex tui [--project PATH]\n\nShow the project dashboard.")
+        return 0
     project = project_root(_project_arg(argv))
     if approval(project):
         _best_effort("TUI primer", lambda: ensure_background_refresh(project), "cold")
@@ -498,36 +481,13 @@ def _compact_overview(project: Path, plugin_root: str | None = None) -> int:
     )
     runtime_version = str(state.get("hook_runtime_version") or __version__)
     aligned = plugin_version == runtime_version == __version__
-    task = state.get("task") if isinstance(state.get("task"), dict) else {}
-    reflex_name = str(task.get("reflex") or "").strip()
-
-    reflex_state = "cold"
-    reflex_support = 0
-    if enabled:
-        try:
-            from .reflexes import reflex_summary
-            from .store import Store, database_path
-            store = Store(database_path(project))
-            try:
-                summary = reflex_summary(store)
-                reflex_state = str(summary["project_state"])
-                reflex_support = int(summary["project_support"])
-            finally:
-                store.close()
-        except Exception:  # noqa: BLE001 - overview must remain available if optional detail fails
-            reflex_state = "learning"
-
     state_label = "READY" if enabled and aligned else "SETUP" if not enabled else "ATTENTION"
     print(f"OPENREFLEX {__version__}                              {state_label}")
     print("")
     print(f"Project      {project.name}")
     if enabled:
         experiences = int(state.get("experiences", 0) or 0)
-        reflex_label = reflex_state if experiences else "warming"
-        print(f"Memory       {experiences} experiences · Project Reflex {reflex_label}")
-        if reflex_support:
-            print(f"Evidence     {reflex_support} supporting experience(s)")
-        print(f"Current      {reflex_name or ('Project Reflex · ' + reflex_label)}")
+        print(f"Memory       {experiences} experiences")
     else:
         print("Memory       not enabled")
     print(f"Runtime      {'aligned' if aligned else f'plugin {plugin_version} / runtime {runtime_version}'}")
@@ -569,14 +529,12 @@ def _control(argv: list[str]) -> int:
         return cli.main(["why", "--project", str(project)])
     if request == "trace":
         return cli.main(["trace", "--project", str(project)])
-    if request == "reflexes":
-        return _reflexes(["--project", str(project)])
     if request == "memory":
         return _memory(["--project", str(project)])
 
     print("OPENREFLEX / COMMAND")
     print(f"  unknown     {request or '-'}")
-    print("  available   approve · status · reflexes · memory · doctor · why · trace · revoke")
+    print("  available   approve · status · memory · doctor · why · trace · revoke")
     return 2
 
 
@@ -617,12 +575,15 @@ def _refresh_memory(project: Path, rebuild: bool = False) -> dict:
         from .project_memory import snapshot_path
         snapshot_path(project).unlink(missing_ok=True)
     result = run_worker(project)
-    _best_effort("project map", lambda: enrich_snapshot(project), {})
     sync_counts(project)
     return result
 
 
 def _memory(argv: list[str]) -> int:
+    if argv and argv[0] in {"-h", "--help"}:
+        print("usage: openreflex memory [status|refresh|rebuild] [--project PATH]\n\n"
+              "Show or refresh the project facts OpenReflex keeps.")
+        return 0
     project = project_root(_project_arg(argv))
     action = argv[0] if argv and not argv[0].startswith("-") else "status"
     if action in {"refresh", "rebuild"}:
@@ -631,7 +592,6 @@ def _memory(argv: list[str]) -> int:
         return 0
     sync_counts(project)
     snapshot, state = load_snapshot(project), read_state(project)
-    project_map = snapshot.get("project_map") or {}
     print("OPENREFLEX / MEMORY")
     print(f"  project     {project}")
     print(f"  state       {state.get('memory', 'cold')}")
@@ -639,57 +599,12 @@ def _memory(argv: list[str]) -> int:
     print(f"  generation  {snapshot.get('generation', 0)}")
     print(f"  facts       {sum(f.get('state') == 'active' for f in snapshot.get('facts', []))} active / "
           f"{sum(f.get('state') == 'stale' for f in snapshot.get('facts', []))} stale")
-    print(f"  files       {len(snapshot.get('indexed_files', []))} indexed / {project_map.get('tracked_files', 0)} tracked")
-    print(f"  deps        {len(project_map.get('dependencies', []))}")
-    print(f"  relations   {len(project_map.get('relationships', []))}")
     print(f"  experiences {state.get('experiences', 0)}")
     print(f"  outcomes    {state.get('known_outcomes', 0)} known / {state.get('verified', 0)} verified")
     print(f"  lessons     {state.get('lessons', 0)}")
     return 0
 
 
-
-
-def _reflexes(argv: list[str]) -> int:
-    from .reflexes import display_reflexes, display_state
-    from .store import Store, database_path
-
-    if argv and argv[0] in {"-h", "--help"}:
-        print("usage: openreflex reflexes [--project PATH]\n")
-        print("Show the project Reflex and specialised Reflexes, including active learning.")
-        return 0
-    project = project_root(_project_arg(argv))
-    store = Store(database_path(project))
-    try:
-        reflexes = display_reflexes(store)
-    finally:
-        store.close()
-    print("OPENREFLEX / PROJECT REFLEXES")
-    print(f"  project     {project}")
-    if not reflexes:
-        print("  state       warming")
-        print("  reflex      starts with the first captured experience")
-        return 0
-    for reflex in reflexes:
-        print("")
-        print(f"  {reflex.name}")
-        print(f"    state     {display_state(reflex)}")
-        print(f"    evidence  {reflex.success_count} successful / {reflex.verified_count} verified")
-        if reflex.family == "project-root":
-            print("    scope     whole project · cross-task · cross-mode")
-        elif reflex.family.startswith("area:"):
-            print("    scope     cross-task project area")
-        elif reflex.procedure:
-            print(f"    steps     {' -> '.join(reflex.procedure)}")
-        spine = [signal for signal in reflex.credit_graph if signal.get("spine")]
-        if spine:
-            shown = " · ".join(
-                f"{signal['action']} {float(signal['credit']):.2f}" for signal in spine[:5]
-            )
-            print(f"    credit    {shown}")
-        elif reflex.credit_graph:
-            print(f"    credit    learning from {len(reflex.credit_graph)} action signal(s)")
-    return 0
 
 
 def _tokens(argv: list[str]) -> int:
@@ -740,8 +655,7 @@ def _tokens(argv: list[str]) -> int:
 def _augment_install(argv: list[str], result: int) -> None:
     if result != 0 or len(argv) < 2 or argv[1] != "claude-code" or "--dry-run" in argv:
         return
-    project = project_root(_project_arg(argv))
-    status = configure_statusline(project)
+    status = configure_statusline()  # without the project: cleaning it up would remove the hooks just written
     if status == "configured":
         print(f"  statusline  OpenReflex v{__version__} enabled")
     elif status == "preserved-existing":
@@ -768,7 +682,6 @@ def main(argv: list[str] | None = None) -> int:
     if argv[0] == "primer-worker":
         project = project_root(_project_arg(argv))
         run_worker(project)
-        _best_effort("project map", lambda: enrich_snapshot(project), {})
         return 0
     if argv[0] == "statusline":
         return _statusline()
@@ -780,8 +693,6 @@ def main(argv: list[str] | None = None) -> int:
         return _tui(argv[1:])
     if argv[0] == "memory":
         return _memory(argv[1:])
-    if argv[0] == "reflexes":
-        return _reflexes(argv[1:])
     if argv[0] == "tokens":
         return _tokens(argv[1:])
     if argv[0] == "mcp":

@@ -1,7 +1,7 @@
 {
   "name": "openreflex",
   "version": "0.11.1",
-  "description": "Ambient project muscle memory for AI coding agents: hooks learn and reuse project Reflexes automatically.",
+  "description": "Local project memory for AI coding agents: records what worked, and hands back the files and checks a task needs.",
   "author": {
     "name": "vishnu-77",
     "url": "https://github.com/vishnu-77"
@@ -16,8 +16,8 @@
   "hooks": "./hooks/codex-hooks.json",
   "interface": {
     "displayName": "OpenReflex",
-    "shortDescription": "Ambient project muscle memory for coding agents.",
-    "longDescription": "Learns reusable project procedures from lifecycle hooks, injects compact relevant Reflex context automatically, and keeps model-facing MCP diagnostics opt-in.",
+    "shortDescription": "Local project memory for coding agents.",
+    "longDescription": "Records what agents tried and which checks passed from lifecycle hooks, adds compact relevant context automatically, and keeps model-facing MCP diagnostics opt-in.",
     "developerName": "vishnu-77",
     "category": "Productivity",
     "capabilities": [],

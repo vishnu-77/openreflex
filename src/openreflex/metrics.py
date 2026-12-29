@@ -13,7 +13,6 @@ from statistics import mean, median, variance
 from .engine import HARNESS_MESSAGE, MARKERS, Engine
 from .models import evidence_level_of, is_verified
 from .learning import realized_utility
-from .reflexes import reflex_summary
 
 WEEK = 604800
 
@@ -190,7 +189,6 @@ def project_metrics(engine: Engine, approval_record: dict | None = None, now: fl
     store, now = engine.store, now or time.time()
     tasks, executions, experiences = _counted(store)
     contexts = {c.task_id: c for c in store.list("Context", limit=100_000)}
-    reflexes = reflex_summary(store)
     task_by_id = {t.id: t for t in tasks}
     approved_at = (approval_record or {}).get("approved_at")
 
@@ -206,7 +204,7 @@ def project_metrics(engine: Engine, approval_record: dict | None = None, now: fl
     substantial = [t for t in tasks if t.substantial]
     reused = [
         t for t in substantial
-        if contexts.get(t.id) and (contexts[t.id].experience_ids or contexts[t.id].reflex_id)
+        if contexts.get(t.id) and contexts[t.id].experience_ids
     ]
 
     known = [x for x in experiences if x.status != "unknown"]
@@ -234,8 +232,7 @@ def project_metrics(engine: Engine, approval_record: dict | None = None, now: fl
             agreements.append(store.get(execution.recommended_path_id).strategy == best[task.task_class])
 
     alerts = Counter(a for e in executions for a in e.alerts if not a.startswith(MARKERS))
-    alerts["retry_warning"] = sum(1 for e in executions for a in e.alerts if a.startswith("retry:"))
-    alerts["known_fix"] = sum(1 for e in executions for a in e.alerts if a.startswith("fix:"))
+    alerts["retry_warning"] = sum(1 for e in executions for a in e.alerts if a.startswith("retry:") and not e.holdout)
     verdicts = Counter(v.split(":")[0].split("@")[0] for e in executions for v in e.verdicts)
     # After a pivot or stop, did the task still reach a verified success? (observational)
     advised = [x for x in known if any(v.startswith(("pivot", "stop")) for v in x.verdicts)]
@@ -320,7 +317,6 @@ def project_metrics(engine: Engine, approval_record: dict | None = None, now: fl
         },
         "prevented": {
             "blocked_retries": int(store.get_meta("blocked_retries", "0") or 0),
-            "known_fixes_shown": alerts["known_fix"],
             "context_reset_hints": int(store.get_meta("reset_hints", "0") or 0),
         },
         "path_check": {"comparisons": len(comparisons), "better_option_found": len(better_options),
@@ -332,17 +328,5 @@ def project_metrics(engine: Engine, approval_record: dict | None = None, now: fl
         "execution_control": {"verdicts": dict(verdicts),
                               "success_after_pivot_or_stop": _avg(x.status == "success" for x in advised),
                               "tasks_within_tool_call_budget": _avg(within_budget)},
-        "project_reflexes": {
-            "visible": reflexes["visible"],
-            "project_state": reflexes["project_state"],
-            "project_support": reflexes["project_support"],
-            "specialised_total": reflexes["specialised_total"],
-            "learning": reflexes["learning"],
-            "learned": reflexes["learned"],
-            "proven": reflexes["proven"],
-            "stale": reflexes["stale"],
-            "credit_signals": reflexes["credit_signals"],
-            "credit_spine_actions": reflexes["credit_spine_actions"],
-        },
         "lessons": len(store.list("Lesson", limit=100_000)),
     }

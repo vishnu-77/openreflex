@@ -22,7 +22,8 @@ The machine-readable source of truth is `evals/cold_start/click.json`.
 - Default repetitions: 3 paired repetitions per task
 - Conditions:
   - **baseline** — plain Claude Code, no OpenReflex plugin or hooks.
-  - **primed** — OpenReflex enabled with a freshly built Project Map and no prior Experience.
+  - **primed** — OpenReflex enabled with freshly built project memory and no prior Experience. The plugin
+    runtime is installed once, before the timed runs.
 
 Each pair starts from an independent local clone of the same repository commit, preserving the pinned repository's Git history for both arms. Baseline/treatment order is deterministically shuffled inside each task/repetition pair.
 
@@ -61,8 +62,7 @@ The live harness records per run:
 - exploration and total tool calls;
 - wall-clock time;
 - reported API cost;
-- whether OpenReflex context reached Claude;
-- target rank in the injected project context.
+- whether OpenReflex context reached Claude.
 
 The paired summary reports treatment-vs-baseline relative changes. These Click results are a **pilot** and must not be
 generalised into a broad token-savings claim. A broader efficacy claim requires a multi-repository, multi-task benchmark

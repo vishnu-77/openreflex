@@ -74,9 +74,50 @@ def project_resolution(cwd: str | os.PathLike | None = None) -> dict[str, str | 
                 "agent_hint": agent_hint}
 
 
+def _session_file(session: str) -> Path:
+    return home() / "telemetry" / "sessions" / (hashlib.sha256(session.encode()).hexdigest()[:24] + ".json")
+
+
+def register_session(project: Path, session: str) -> None:
+    """Remember which project a session works in, for its token counts and its later hooks."""
+    if session:
+        atomic_write_text(_session_file(session), json.dumps(
+            {"session_id": session, "project": str(project.resolve()), "updated_at": round(time.time(), 3)},
+            indent=2, sort_keys=True))
+
+
+def session_project(session: str) -> Path | None:
+    try:
+        data = json.loads(_session_file(session).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    if data.get("session_id") != session or not isinstance(data.get("project"), str):
+        return None
+    return Path(data["project"])
+
+
+def is_repository(project: Path) -> bool:
+    return _repo_root(project)[1] != "directory"
+
+
+def approved_repository(path: Path) -> Path | None:
+    """The repository a file is in, if the person enabled it. Never approves one by itself."""
+    if str(path).startswith(("//", "\\\\")):
+        return None  # looking for a repository on a network path would contact that machine
+    root, boundary = _repo_root(path if path.is_dir() else path.parent)
+    return root if boundary != "directory" and _key(root) in _read_approvals() else None
+
+
 def project_root(cwd: str | os.PathLike | None = None, *, hook_session: str | None = None) -> Path:
-    """The nearest repository root, unless OPENREFLEX_PROJECT explicitly overrides it."""
+    """The nearest repository root, unless OPENREFLEX_PROJECT explicitly overrides it.
+
+    A session started outside any repository (a home folder) belongs to the repository its files are in.
+    """
     resolution = project_resolution(cwd)
+    if hook_session and str(resolution["source"]).endswith("/directory"):
+        working_in = session_project(hook_session)
+        if working_in is not None and str(working_in) != resolution["project"] and approval(working_in):
+            resolution = {**resolution, "project": str(working_in), "source": "session-files"}
     # Only actual hook subprocesses create hook-health traces. Doctor/status must not make themselves look healthy.
     if len(sys.argv) > 1 and sys.argv[1] == "hook":
         agent = sys.argv[2] if len(sys.argv) > 2 else "unknown"

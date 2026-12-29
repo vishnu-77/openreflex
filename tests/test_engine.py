@@ -12,8 +12,11 @@ def step(tool, success=True, error=None):
     return (tool[0], tool[1], success, error)
 
 
-FIX_SCRIPT = [step(GREP), step(READ), step(TEST, False, "E   AssertionError: expired token accepted"),
+FIX_SCRIPT = [step(GREP), step(READ), step(TEST, False, "FAILED tests/test_auth.py::test_expired - AssertionError: expired token accepted"),
               step(EDIT), step(TEST)]
+# The same test failed the same way in three rounds: the one kind of lesson shown at the start of a similar task.
+LOOP_SCRIPT = [step(GREP), step(READ), *[step(TEST, False, "FAILED tests/test_auth.py::test_expired - AssertionError: "
+                                                           "expired token accepted"), step(EDIT)] * 3, step(TEST)]
 
 
 def test_substantial_prompt_detection():
@@ -35,18 +38,15 @@ def test_first_task_captures_full_trajectory_without_injecting(engine, clock):
     experience = engine.store.get("exp-" + outcome.execution_id)
     assert experience.files[0] == "src/auth.py"
     kinds = {lesson.kind for lesson in engine.store.list("Lesson")}
-    assert {"strategy", "files", "resolution"} <= kinds
-    # The failing test is linked to the edit that fixed it.
-    resolved = engine.store.edges(relation="resolved_by")
-    assert len(resolved) == 1 and engine.store.get(resolved[0]["target"]).category == "edit"
+    assert kinds == {"strategy", "files"}
 
 
-def test_similar_task_receives_execution_context_with_lessons_and_files(engine, clock):
-    run_task(engine, clock, "s1", "Fix the login bug where expired tokens are accepted", FIX_SCRIPT)
+def test_similar_task_receives_execution_context_with_lessons(engine, clock):
+    run_task(engine, clock, "s1", "Fix the login bug where expired tokens are accepted", LOOP_SCRIPT)
     clock.advance(3600)
     context = engine.prompt("codex", "s2", "Fix login bug: expired refresh tokens are still accepted")
     assert context is not None
-    assert "similar past task" in context and "src/auth.py" in context
+    assert "similar past task" in context and "looped 3x" in context
     assert "expired token accepted" in context
     assert "test-first" not in context
     execution = engine.store.latest("codex", "s2")

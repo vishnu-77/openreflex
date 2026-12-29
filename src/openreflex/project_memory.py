@@ -16,9 +16,10 @@ import sys
 import time
 from pathlib import Path
 
+from .project import atomic_write_text
 from .store import database_path
 
-SNAPSHOT_SCHEMA = "project-memory.v1"
+SNAPSHOT_SCHEMA = "project-memory.v2"  # v1 also held the Project Map; an old file is rebuilt without it
 STATE_SCHEMA = "openreflex-ui.v1"
 FRESHNESS_CHECK_SECONDS = 15
 STALE_LOCK_SECONDS = 180
@@ -74,27 +75,6 @@ def state_lock_path(project: Path) -> Path:
 
 def lock_path(project: Path) -> Path:
     return memory_dir(project) / "primer.lock"
-
-
-def _atomic_json(path: Path, value: dict) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    temp = path.with_suffix(path.suffix + f".{os.getpid()}.tmp")
-    temp.write_text(json.dumps(value, indent=2, sort_keys=True), encoding="utf-8")
-    try:
-        for attempt in range(8):
-            try:
-                os.replace(temp, path)
-                return
-            except PermissionError:
-                if attempt == 7:
-                    raise
-                # Windows can briefly hold the destination open in another process.
-                time.sleep(0.005 * (attempt + 1))
-    finally:
-        try:
-            temp.unlink(missing_ok=True)
-        except OSError:
-            pass
 
 
 def read_json(path: Path) -> dict:
@@ -156,7 +136,7 @@ def update_state(project: Path, phase: str | None = None, *, lock_timeout: float
             state["phase_changed_at"] = round(time.time(), 3)
         state.update({key: value for key, value in fields.items() if value is not None})
         state["updated_at"] = round(time.time(), 3)
-        _atomic_json(state_path(project), state)
+        atomic_write_text(state_path(project), json.dumps(state, indent=2, sort_keys=True))
         return state
     finally:
         _release_state_lock(lock)
@@ -195,26 +175,6 @@ def _walk(project: Path, limit: int = 2500) -> list[Path]:
             if len(result) >= limit:
                 return result
     return result
-
-
-def _role(path: Path, project: Path) -> str:
-    rel = path.relative_to(project).as_posix()
-    name = path.name
-    if rel.startswith(".github/workflows/") or rel.startswith(".gitlab/"):
-        return "ci"
-    if name in {"AGENTS.md", "CLAUDE.md"}:
-        return "agent-instructions"
-    if name in {"Chart.yaml", "values.yaml", "values.schema.json"}:
-        return "helm-config"
-    if "/templates/" in f"/{rel}" and path.suffix in {".yaml", ".yml", ".tpl"}:
-        return "helm-template"
-    if name in {"package.json", "pyproject.toml", "go.mod", "Cargo.toml", "requirements.txt"}:
-        return "manifest"
-    if name.lower().startswith("readme"):
-        return "documentation"
-    if "test" in name.lower() or "tests" in rel.split("/"):
-        return "test"
-    return "source"
 
 
 def _source_candidate(path: Path, project: Path) -> bool:
@@ -284,7 +244,7 @@ def build_snapshot(project: Path, *, now: float | None = None) -> dict:
         except OSError:
             source_size, source_mtime = 0, 0
         text = _read_source(path)
-        source_records.append({"path": rel, "role": _role(path, project), "source_hash": source_hash,
+        source_records.append({"path": rel, "source_hash": source_hash,
                                "size": source_size, "mtime_ns": source_mtime})
         for command, category, pattern in COMMAND_PATTERNS:
             if pattern.search(text):
@@ -309,15 +269,6 @@ def build_snapshot(project: Path, *, now: float | None = None) -> dict:
             stale["stale_at"] = round(built_at, 3)
             facts.append(stale)
 
-    file_candidates = sorted(
-        ({"path": path.relative_to(project).as_posix(), "role": _role(path, project), "_path": path}
-         for path in paths if _role(path, project) != "source"),
-        key=lambda item: ({"agent-instructions": 0, "ci": 1, "manifest": 2, "helm-config": 3, "helm-template": 4,
-                           "test": 5, "documentation": 6}.get(item["role"], 9), item["path"]),
-    )[:240]
-    ranked_files = [{"path": item["path"], "role": item["role"], "source_hash": _hash_file(item["_path"])}
-                    for item in file_candidates]
-
     head = _git_head(project)
     digest = hashlib.sha256()
     for item in sorted(source_records, key=lambda x: x["path"]):
@@ -333,13 +284,12 @@ def build_snapshot(project: Path, *, now: float | None = None) -> dict:
         "built_at": round(built_at, 3),
         "files_seen": len(paths),
         "sources": source_records,
-        "indexed_files": ranked_files,
         "commands": sorted(commands.values(), key=lambda item: (item["category"], item["command"])),
         "facts": facts,
     }
-    _atomic_json(snapshot_path(project), snapshot)
+    atomic_write_text(snapshot_path(project), json.dumps(snapshot, indent=2, sort_keys=True))
     update_state(project, "ready", memory="ready", project_kind=project_kind,
-                 facts=sum(fact.get("state") == "active" for fact in facts), indexed_files=len(ranked_files),
+                 facts=sum(fact.get("state") == "active" for fact in facts),
                  refresh_checked_at=round(built_at, 3), last_known_head=head)
     return snapshot
 
@@ -418,8 +368,7 @@ def ensure_background_refresh(project: Path) -> str:
     if snapshot_is_fresh(project, snapshot):
         if state.get("memory") != "ready":
             update_state(project, "ready", memory="ready", project_kind=snapshot.get("project_kind"),
-                         facts=sum(f.get("state") == "active" for f in snapshot.get("facts", [])),
-                         indexed_files=len(snapshot.get("indexed_files", [])))
+                         facts=sum(f.get("state") == "active" for f in snapshot.get("facts", [])))
         return "ready"
     if not _claim_lock(project):
         return "refreshing" if snapshot else "reflexing"
@@ -439,34 +388,3 @@ def ensure_background_refresh(project: Path) -> str:
         update_state(project, "cold", memory="unavailable")
         return "cold"
     return phase
-
-
-def _terms(text: str) -> set[str]:
-    stop = {"this", "that", "with", "from", "into", "when", "where", "what", "fix", "add", "make", "please",
-            "project", "issue", "bug", "code", "change", "update"}
-    return {word for word in re.findall(r"[a-z0-9_./-]{3,}", text.lower()) if word not in stop}
-
-
-def context_for_task(project: Path, description: str, *, max_files: int = 6, max_commands: int = 4) -> str | None:
-    """Return a compact structural prior. Never describes project facts as proven execution success."""
-    snapshot = load_snapshot(project)
-    if not snapshot:
-        return None
-    query = _terms(description)
-    scored: list[tuple[int, dict]] = []
-    role_bonus = {"helm-config": 5, "helm-template": 4, "manifest": 3, "agent-instructions": 3, "test": 2, "ci": 1}
-    for item in snapshot.get("indexed_files", []):
-        path_terms = _terms(str(item.get("path", "")))
-        overlap = len(query & path_terms)
-        score = overlap * 10 + role_bonus.get(str(item.get("role")), 0)
-        if score > 0:
-            scored.append((score, item))
-    files = [item["path"] for _, item in sorted(scored, key=lambda pair: (-pair[0], pair[1]["path"]))[:max_files]]
-    commands = [item["command"] for item in snapshot.get("commands", []) if item.get("state") == "active"][:max_commands]
-    lines = [f"Project memory: {snapshot.get('project_kind', 'software repository')}."]
-    if files:
-        lines.append("Structurally relevant: " + ", ".join(files) + ".")
-    if commands:
-        lines.append("Observed project verification: " + ", ".join(commands) + ".")
-    lines.append("Evidence: repository structure/config only; verified execution evidence is reported separately.")
-    return "\n".join(lines)

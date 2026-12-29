@@ -7,8 +7,6 @@ from openreflex.claude_ui import (
     configure_statusline,
     remove_project_integration,
     remove_orphaned_statusline,
-    remove_project_statusline,
-    remove_statusline,
 )
 
 
@@ -101,11 +99,9 @@ def test_project_cleanup_never_removes_user_statusline(tmp_path, monkeypatch):
         "statusLine": {"type": "command", "command": "openreflex statusline"},
     }), encoding="utf-8")
 
-    assert remove_project_statusline(project) is True
+    assert remove_project_integration(project) is True
     assert not project_settings.exists()
     assert settings.exists()
-    assert remove_statusline() is True
-    assert json.loads(settings.read_text(encoding="utf-8")) == {}
 
 
 def test_project_cleanup_removes_legacy_openreflex_hooks_and_preserves_user_hooks(tmp_path, monkeypatch):

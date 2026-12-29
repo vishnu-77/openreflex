@@ -5,6 +5,7 @@ project-relative paths, error signatures) - never from prompts' surrounding tran
 """
 
 import hashlib
+import re
 from collections import Counter
 
 from .models import CandidatePath, Execution, Experience, Lesson, Outcome, Status, ToolCall
@@ -128,8 +129,22 @@ def _key(*parts: str) -> str:
     return hashlib.sha1("|".join(parts).encode()).hexdigest()[:16]
 
 
-def extract_lessons(experience: Experience, calls: list[ToolCall], resolutions: list[tuple[ToolCall, ToolCall]],
-                    alerts: list[str]) -> list[Lesson]:
+# Says that something failed, not what: exit codes, fallbacks and a runner's closing totals.
+GENERIC_ERROR = re.compile(r"exit code:? \S+|\w+ failed|no completion observed|"
+                           r"(?:Found )?<n> (?:errors?|failed|passed|problems?)\b.*|[=!-]{2,} .* [=!-]{2,}|"
+                           r"\[?ELIFECYCLE.*|.*Test failed\. See above.*|error: test failed.*|FAILED \(.*|"
+                           r"npm (?:ERR!|error).*", re.I)
+
+
+def is_specific(lesson: Lesson) -> bool:
+    """Whether a lesson can be acted on. Not a loop on an error that says only "Exit code 1", nor a "resolution":
+    those named a fix for an error and were removed in 0.12, but older histories still hold them."""
+    error = re.search(r'"(.*)"', lesson.text)
+    return lesson.kind != "resolution" and (
+        lesson.kind != "failure-loop" or not (error and GENERIC_ERROR.fullmatch(error[1])))
+
+
+def extract_lessons(experience: Experience, calls: list[ToolCall], alerts: list[str]) -> list[Lesson]:
     lessons: list[Lesson] = []
     task_class = experience.task_class
 
@@ -150,14 +165,6 @@ def extract_lessons(experience: Experience, calls: list[ToolCall], resolutions: 
         shown = ", ".join(edited[:5])
         add("files", tuple(edited[:5]), f"Changes for this kind of task landed in: {shown}.", 0.55, [])
 
-    for failed, fixed in resolutions:
-        if failed.error_signature:
-            where = f" in {', '.join(fixed.files[:2])}" if fixed.files else ""
-            action = "an edit" if fixed.category == "edit" else f"a changed {fixed.category} step"
-            add("resolution", (failed.error_signature,),
-                f"\"{failed.error_signature}\" (from {failed.category}) was resolved by {action}{where}.",
-                0.6, [failed.id, fixed.id])
-
     signatures = Counter(c.error_signature for c in calls if c.status == "failure" and c.error_signature)
     for signature, count in signatures.items():
         if count >= 3:
@@ -170,23 +177,5 @@ def extract_lessons(experience: Experience, calls: list[ToolCall], resolutions: 
     if "context_growth" in alerts and experience.output_tokens_estimate > 20000:
         add("context", ("context_growth",),
             "Large tool outputs dominated context; use targeted reads/searches and filtered command output.", 0.45, [])
-    return lessons
+    return [lesson for lesson in lessons if is_specific(lesson)]
 
-
-def resolutions(calls: list[ToolCall]) -> list[tuple[ToolCall, ToolCall]]:
-    """Pairs a failing call with what resolved it: the last successful edit before the same category next
-    succeeded, or that success itself when nothing was edited in between (e.g. a corrected command)."""
-    pairs, open_failures, last_edit = [], {}, None
-    for call in calls:
-        if call.status == "failure":
-            open_failures.setdefault(call.category, (call, last_edit))
-        elif call.status == "success":
-            if call.category in open_failures:
-                failed, edit_at_failure = open_failures.pop(call.category)
-                if last_edit is not None and last_edit is not edit_at_failure:
-                    pairs.append((failed, last_edit))
-                elif failed.fingerprint != call.fingerprint:
-                    pairs.append((failed, call))
-            if call.category == "edit":
-                last_edit = call
-    return pairs

@@ -21,7 +21,7 @@ from typing import Any
 
 from .claude_ui import claude_settings_path
 from .models import Execution, UsageSample
-from .project import home
+from .project import atomic_write_text, session_project
 from .store import Store, database_path
 
 HOST = "127.0.0.1"
@@ -39,38 +39,6 @@ OWNED_ENV = {
     "OTEL_LOG_TOOL_DETAILS": "0",
     "OTEL_LOG_RAW_API_BODIES": "0",
 }
-
-
-def _atomic_json(path: Path, value: dict) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    temp = path.with_suffix(path.suffix + f".{os.getpid()}.tmp")
-    temp.write_text(json.dumps(value, indent=2, sort_keys=True), encoding="utf-8")
-    os.replace(temp, path)
-
-
-def _session_file(session_id: str) -> Path:
-    key = hashlib.sha256(session_id.encode()).hexdigest()[:24]
-    return home() / "telemetry" / "sessions" / f"{key}.json"
-
-
-def register_session(project: Path, session_id: str) -> None:
-    if not session_id:
-        return
-    _atomic_json(_session_file(session_id), {
-        "session_id": session_id,
-        "project": str(project.resolve()),
-        "updated_at": round(time.time(), 3),
-    })
-
-
-def _project_for_session(session_id: str) -> Path | None:
-    try:
-        data = json.loads(_session_file(session_id).read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return None
-    if data.get("session_id") != session_id or not isinstance(data.get("project"), str):
-        return None
-    return Path(data["project"])
 
 
 def _value(item: Any) -> Any:
@@ -165,7 +133,7 @@ def _record(attrs: dict[str, Any], timestamp_ns: int) -> bool:
     if event not in {"api_request", "claude_code.api_request"} and "api_request" not in event:
         return False
     session_id = str(attrs.get("session.id") or "")
-    project = _project_for_session(session_id)
+    project = session_project(session_id)
     if not project:
         return False
 
@@ -423,7 +391,7 @@ def enable() -> dict[str, Any]:
         return {"status": "conflict", "keys": conflicts, "path": str(_settings_path())}
     env.update(OWNED_ENV)
     settings["env"] = env
-    _atomic_json(_settings_path(), settings)
+    atomic_write_text(_settings_path(), json.dumps(settings, indent=2, sort_keys=True))
     ensure_receiver()
     return {"status": "enabled", "endpoint": ENDPOINT, "path": str(_settings_path())}
 
@@ -441,7 +409,7 @@ def disable() -> dict[str, Any]:
         settings["env"] = env
     else:
         settings.pop("env", None)
-    _atomic_json(_settings_path(), settings)
+    atomic_write_text(_settings_path(), json.dumps(settings, indent=2, sort_keys=True))
     stop_receiver()
     return {"status": "disabled", "path": str(_settings_path())}
 

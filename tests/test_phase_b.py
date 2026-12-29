@@ -59,21 +59,21 @@ PYTEST = ("Bash", {"command": "pytest -q"})
 LOGIN = "Fix the login bug where expired tokens are still accepted by the API"
 
 
-def test_a_matched_reflex_alone_injects_nothing(project, factory, clock):
+def test_clean_successes_alone_inject_nothing(project, factory, clock):
     approve(project)
-    for index in range(3):  # repeated clean successes: a Reflex forms, but there is no failure to learn from
+    for index in range(3):  # there is no failure to learn from
         task(project, factory, clock, f"s{index}", LOGIN, [EDIT_AUTH, PYTEST])
     out = task(project, factory, clock, "new", LOGIN, [])
     assert out["prompt"] == "", "a generic procedure is not injected"
     engine = factory(project)
     context = next(c for c in engine.store.list("Context")
                    if c.task_id == engine.store.latest("claude-code", "new").task_id)
-    assert context.reflex_id is not None and not context.injected  # still matched, kept internal
+    assert context.experience_ids and not context.injected  # still recalled, kept internal
 
 
 def test_a_specific_lesson_is_still_injected_without_the_procedure(project, factory, clock):
     approve(project)
-    seed_experience(project, factory, clock)  # a failing test fixed by an edit: a resolution lesson
+    seed_experience(project, factory, clock)  # the same failure three times: a failure-loop lesson
     out = said(call("claude-code", "UserPromptSubmit", {"session_id": "new", "cwd": str(project),
                                                         "prompt": "Fix login bug: expired tokens are still accepted"},
                     factory))

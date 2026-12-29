@@ -46,8 +46,6 @@ class DecisionSnapshot:
     outcome: str | None = None
     model_tokens: int | None = None
     token_usage: dict[str, int | float] = field(default_factory=dict)
-    reflex_name: str | None = None
-    note: str = ""  # one plain line: the file a known fix names (start) or what was learned (complete)
 
     def as_dict(self) -> dict:
         return asdict(self)
@@ -105,8 +103,7 @@ def make_snapshot(*, now: float, phase: str, action: str, best: CandidatePath | 
                   actual_tool_calls: int | None = None, actual_tokens: int | None = None,
                   elapsed_seconds: float | None = None, outcome: str | None = None,
                   expected_regret: float | None = None, model_tokens: int | None = None,
-                  token_usage: dict[str, int | float] | None = None,
-                  reflex_name: str | None = None) -> DecisionSnapshot:
+                  token_usage: dict[str, int | float] | None = None) -> DecisionSnapshot:
     if best is None:
         components = {name: 0.0 for name in policy.table("score.weights")}
         score = reflex_score(components, policy)
@@ -120,7 +117,7 @@ def make_snapshot(*, now: float, phase: str, action: str, best: CandidatePath | 
             reason_codes=[], visibility=_visibility(phase, event, policy), event=event,
             actual_tool_calls=actual_tool_calls, actual_tokens=actual_tokens,
             elapsed_seconds=elapsed_seconds, outcome=outcome, model_tokens=model_tokens,
-            token_usage=token_usage or {}, reflex_name=reflex_name,
+            token_usage=token_usage or {},
         )
 
     components = score_components(best, paths, experiences, policy)
@@ -143,7 +140,7 @@ def make_snapshot(*, now: float, phase: str, action: str, best: CandidatePath | 
         score_components=components, reason_codes=reason_codes, visibility=_visibility(phase, event, policy),
         event=event, actual_tool_calls=actual_tool_calls, actual_tokens=actual_tokens,
         elapsed_seconds=elapsed_seconds, outcome=outcome, model_tokens=model_tokens,
-        token_usage=token_usage or {}, reflex_name=reflex_name,
+        token_usage=token_usage or {},
     )
 
 
@@ -161,8 +158,6 @@ def render_recap(snapshot: DecisionSnapshot, previous: DecisionSnapshot | None =
         if snapshot.expected_regret is not None and snapshot.next_best_strategy:
             summary.append(f"regret {snapshot.expected_regret:.2f} vs {snapshot.next_best_strategy}")
         lines = [f"↺ OpenReflex · {state}", " · ".join(part for part in summary if part)]
-        if snapshot.note:
-            lines.append(snapshot.note)
         return "\n".join(lines)
 
     delta = ""
@@ -176,8 +171,6 @@ def render_recap(snapshot: DecisionSnapshot, previous: DecisionSnapshot | None =
         label = snapshot.strategy or "working approach"
         lines = [first, f"{snapshot.evidence_count} experiences · {label} {success} · {calls} · "
                         f"+{snapshot.context_tokens} context tokens"]
-        if snapshot.note:
-            lines.append(snapshot.note)
         return "\n".join(lines)
 
     parts = [f"{snapshot.actual_tool_calls} calls"] if snapshot.actual_tool_calls is not None else []

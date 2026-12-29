@@ -69,12 +69,12 @@ def test_recap_reports_retrieved_experience_and_context_cost(engine, clock):
         created_at=clock(),
     )
     engine.store.put(prior)
-    engine.store.put(Lesson(experience_id=prior.id, key="resolution|debug|expired", kind="resolution", task_class="debug",
-                            text="\"AssertionError: expired token\" (from test) was resolved by an edit in src/auth.py.",
-                            confidence=0.6, evidence_ids=[prior.id]))
+    engine.store.put(Lesson(experience_id=prior.id, key="failure-loop|debug|expired", kind="failure-loop",
+                            task_class="debug", confidence=0.55, evidence_ids=[prior.id],
+                            text="Retrying after \"AssertionError: expired token\" looped 3x; change approach."))
 
     context = engine.prompt("claude-code", "new", description)
-    assert context and "src/auth.py" in context
+    assert context and "looped 3x" in context
     snapshot = engine.decision_snapshots()[0]
     assert snapshot.evidence_count == 1
     assert snapshot.context_tokens > 0
@@ -92,9 +92,7 @@ def test_completion_recap_is_compact_and_verified(engine, clock):
     )
     snapshot = engine.decision_snapshots(outcome.execution_id)[-1]
     recap = render_recap(snapshot)
-    assert recap.startswith("↺ OpenReflex · COMPLETE\nsuccess · test-first · ")
-    # What this task taught, from the lesson it just left: the fix and where it was made.
-    assert "learned → \"AssertionError: expired token accepted\"" in recap and "src/auth.py" in recap
+    assert recap.startswith("↺ OpenReflex · COMPLETE\nsuccess · test-first · ") and recap.count("\n") == 1
     assert "tokens" not in recap
     assert "Path check" not in recap
 

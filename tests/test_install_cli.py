@@ -1,5 +1,6 @@
 import json
 import os
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -87,7 +88,7 @@ def test_plugin_hook_files_match_installer_definitions():
     assert "name: openreflex" in skill
     assert "user-invocable: true" in skill
     assert "disable-model-invocation: true" in skill
-    assert 'argument-hint: "[approve|status|reflexes|memory|doctor|why|trace|revoke]"' in skill
+    assert 'argument-hint: "[approve|status|memory|doctor|why|trace|revoke]"' in skill
     assert "OPENREFLEX_CONTROL_REQUEST: $ARGUMENTS" in skill
     assert "launcher.cjs" in skill and " control " in skill and "--request" in skill
     assert "global `openreflex` executable" in skill
@@ -100,6 +101,35 @@ def test_plugin_hook_files_match_installer_definitions():
     assert "shutil.which" not in launcher
     assert "runtime/launcher.cjs" in json.dumps(claude)
     assert "openreflex hook claude-code" not in json.dumps(claude)
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="the plugin launcher needs node")
+def test_launcher_asks_the_runtime_for_its_version_once(tmp_path):
+    version = json.loads((PLUGIN / ".claude-plugin" / "plugin.json").read_text(encoding="utf-8"))["version"]
+    runtime = tmp_path / "runtime" / f"v{version}"
+    subprocess.run([sys.executable, "-m", "venv", "--without-pip", str(runtime)], check=True)
+    executable = runtime / ("Scripts/openreflex.exe" if os.name == "nt" else "bin/openreflex")
+    executable.touch()
+    package = tmp_path / "package" / "openreflex"
+    package.mkdir(parents=True)
+    env = {**os.environ, "OPENREFLEX_HOME": str(tmp_path), "OPENREFLEX_RUNTIME_ROOT": str(runtime.parent),
+           "PYTHONPATH": str(package.parent), "PYTHONDONTWRITEBYTECODE": "1"}
+
+    def hook(reported: str, exit_code: int = 0) -> tuple[str, int]:
+        """What the runtime's Python did for one hook: each start of it prints one letter to a log."""
+        log = tmp_path / "starts"
+        log.write_text("")
+        (package / "__init__.py").write_text(f"__version__ = {reported!r}\nopen({str(log)!r}, 'a').write('i')\n")
+        (package / "__main__.py").write_text(f"print('ran')\nraise SystemExit({exit_code})\n")
+        done = subprocess.run(["node", str(PLUGIN / "runtime" / "launcher.cjs"), "hook", "claude-code", "PreToolUse"],
+                              input=b"{}", env=env, capture_output=True, timeout=60)
+        return log.read_text() + (":ran" if b"ran" in done.stdout else ""), done.returncode
+
+    assert hook("0.0.0") == ("i", 0), "a runtime of another version is never used"
+    assert hook(version) == ("ii:ran", 0), "asked once"
+    assert hook(version) == ("i:ran", 0), "then remembered"
+    assert hook(version, exit_code=1) == ("i:ran", 1)
+    assert hook(version) == ("ii:ran", 0), "and asked again after a failure"
 
 
 def _run(args, stdin="", env_home=None, cwd=None):
@@ -237,3 +267,27 @@ def test_release_versions_agree():
     assert server["version"] == version and [p["version"] for p in server["packages"]] == [version]
     assert manifests == [version] * 3
     assert f"mcp-name: {server['name']}" in (PLUGIN.parents[1] / "README.md").read_text(encoding="utf-8")
+
+
+def test_installing_keeps_the_hooks_it_wrote(project, tmp_path, monkeypatch):
+    from openreflex.entrypoint import main
+    monkeypatch.setenv("USERPROFILE", str(tmp_path / "user"))
+    monkeypatch.setenv("HOME", str(tmp_path / "user"))
+    monkeypatch.delenv("OPENREFLEX_PLUGIN_VERSION", raising=False)
+    assert main(["install", "claude-code", "--project", str(project)]) == 0
+    settings = project / ".claude" / "settings.json"
+    assert "openreflex hook" in settings.read_text(encoding="utf-8")
+    # The first session runs through those hooks and must not remove them either.
+    start = json.dumps({"session_id": "s", "cwd": str(project), "source": "startup"}).encode()
+    monkeypatch.setattr(sys, "stdin", type("In", (), {"buffer": __import__("io").BytesIO(start)})())
+    main(["hook", "claude-code", "SessionStart"])
+    assert "openreflex hook" in settings.read_text(encoding="utf-8")
+
+
+def test_forget_says_so_when_files_are_still_in_use(project, monkeypatch, capsys):
+    from openreflex import cli
+    from openreflex.entrypoint import main
+    from openreflex.store import database_path
+    database_path(project).parent.mkdir(parents=True)
+    monkeypatch.setattr(cli.shutil, "rmtree", lambda *a, **k: None)  # what Windows does while a file is open
+    assert main(["forget", "--yes", "--project", str(project)]) == 1 and "Not deleted" in capsys.readouterr().out

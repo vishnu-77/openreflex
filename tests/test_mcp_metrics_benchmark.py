@@ -10,7 +10,7 @@ from openreflex.mcp_server import build_server
 from openreflex.project import approve, approval
 
 from .conftest import run_task
-from .test_engine import FIX_SCRIPT
+from .test_engine import FIX_SCRIPT, LOOP_SCRIPT
 
 
 def tool_text(server, name, arguments):
@@ -23,7 +23,7 @@ def test_mcp_tools_require_approval_then_work(project, clock):
     server = build_server(project)
     names = {tool.name for tool in asyncio.run(server.list_tools())}
     assert {"get_execution_context", "choose_path", "check_progress", "record_outcome", "search_experience",
-            "explain_decision", "get_execution_trace", "get_candidate_paths", "get_project_reflexes",
+            "explain_decision", "get_execution_trace", "get_candidate_paths",
             "get_reflex_score", "explain_node", "get_project_insights", "approve_project", "forget_experience"} == names
     assert "not enabled" in tool_text(server, "get_execution_context", {"task": "Fix the login redirect loop"})
     assert "Not approved" in tool_text(server, "approve_project", {})
@@ -33,7 +33,6 @@ def test_mcp_tools_require_approval_then_work(project, clock):
     assert "Working approach:" in context
     assert "Candidate paths:" not in context
     assert "test-first" not in context
-    assert "Project Reflex warming" in tool_text(server, "get_project_reflexes", {})
     assert "OPENREFLEX / WHY" in tool_text(server, "explain_decision", {})
     assert "OPENREFLEX / TRACE" in tool_text(server, "get_execution_trace", {})
     assert "OPENREFLEX / PATHS" in tool_text(server, "get_candidate_paths", {})
@@ -75,12 +74,10 @@ def test_mcp_tools_require_approval_then_work(project, clock):
 def test_metrics_report_reuse_and_path_checks(engine, clock, project):
     record = approve(project)
     for i in range(3):
-        run_task(engine, clock, f"s{i}", f"Fix the login bug where expired tokens are accepted variant {i}", FIX_SCRIPT)
+        run_task(engine, clock, f"s{i}", f"Fix the login bug where expired tokens are accepted variant {i}", LOOP_SCRIPT)
         clock.advance(3600)
     data = metrics.project_metrics(engine, approval(project), now=clock.now)
     assert data["engagement"]["experiences"] == 3
-    assert data["project_reflexes"]["project_state"] == "learned"
-    assert data["project_reflexes"]["project_support"] == 3
     assert data["experience_reuse"]["benefit_rate"] == round(2 / 3, 3)
     assert data["efficiency_observational"]["with_prior_experience"]["n"] == 2
     assert data["routing"]["retrospective_best"] == {"debug": "test-first"}
@@ -91,7 +88,7 @@ def test_benchmark_guided_arm_learns_in_simulation():
     report = benchmark.run_benchmark(episodes=60, seeds=1)
     guided, baseline = report["guided"], report["baseline"]
     assert report["kind"] == "simulation" and report["assumptions"]
-    assert guided["tool_calls"] < baseline["tool_calls"]
+    assert guided["regret_last_quarter"] < baseline["regret_last_quarter"], "it learns which approach works, not to call less"
     assert guided["success_rate"] >= baseline["success_rate"] - 0.05
     assert guided["regret_last_quarter"] < guided["regret_first_quarter"]
     assert "not evidence of real-world gains" in benchmark.format_report(report)
@@ -108,5 +105,5 @@ def test_every_mcp_tool_is_fully_described(project):
             assert schema.get("description"), f"{tool.name}.{name} has no description"
     read_only = {t.name for t in tools if t.annotations.readOnlyHint}
     assert read_only == {"check_progress", "explain_decision", "get_execution_trace", "get_candidate_paths",
-                         "get_project_reflexes", "get_reflex_score", "search_experience", "explain_node",
+                         "get_reflex_score", "search_experience", "explain_node",
                          "get_project_insights"}

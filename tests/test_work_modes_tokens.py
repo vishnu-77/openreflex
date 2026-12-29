@@ -7,7 +7,8 @@ from openreflex.policy import load_policy
 from openreflex.project import approve
 from openreflex.routing import candidates, classify, task_mode
 from openreflex.store import Store, database_path
-from openreflex.usage import ingest_otlp_logs, register_session, usage_totals
+from openreflex.project import register_session
+from openreflex.usage import ingest_otlp_logs, usage_totals
 
 
 def _attr(key, *, string=None, integer=None, double=None):

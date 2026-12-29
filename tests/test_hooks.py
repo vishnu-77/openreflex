@@ -26,9 +26,9 @@ def call(agent, event, payload, factory):
 def seed_experience(project, factory, clock, agent="claude-code"):
     base = {"session_id": "old", "cwd": str(project)}
     call(agent, "UserPromptSubmit", {**base, "prompt": "Fix the login bug where expired tokens are accepted"}, factory)
-    # A failing test fixed by an edit leaves a resolution lesson: specific evidence worth injecting next time.
-    steps = [("Bash", {"command": "pytest -q"}, "E   AssertionError: expired token accepted"),
-             ("Edit", {"file_path": "src/auth.py"}, None), ("Bash", {"command": "pytest -q"}, None)]
+    # The same failure in three rounds leaves a failure-loop lesson: specific evidence worth injecting next time.
+    steps = [("Bash", {"command": "pytest -q"}, "FAILED tests/test_auth.py::test_expired - AssertionError: expired token accepted"),
+             ("Edit", {"file_path": "src/auth.py"}, None)] * 3 + [("Bash", {"command": "pytest -q"}, None)]
     for index, (tool, arguments, error) in enumerate(steps):
         clock.advance(10)
         payload = {**base, "tool_name": tool, "tool_input": arguments, "tool_use_id": f"old-{index}"}
@@ -59,7 +59,7 @@ def test_claude_code_round_trip_injects_additional_context(project, factory, clo
                                                        "prompt": "Fix login bug: expired tokens are still accepted"}, factory)
     data = json.loads(output)
     assert data["hookSpecificOutput"]["hookEventName"] == "UserPromptSubmit"
-    assert "src/auth.py" in data["hookSpecificOutput"]["additionalContext"]
+    assert "looped 3x" in data["hookSpecificOutput"]["additionalContext"]
 
 
 def test_claude_code_failure_event_records_error_signature(project, factory, clock):
@@ -138,6 +138,38 @@ def test_response_failure(response, failed):
     assert hooks.response_failure(response)[0] is failed
 
 
+@pytest.mark.parametrize("command, printed, success", [
+    ("pytest -q 2>&1 | tail -3", "FAILED tests/test_a.py::test_x - KeyError: 'id'\n1 failed, 3 passed in 0.42s", False),
+    ("pytest -q 2>&1 | tail -1", "4 passed in 0.40s", True),
+    ("ruff check src | tail -1", "Found 15 errors.", False),
+    ("ruff check --fix src", "Found 3 errors (3 fixed, 0 remaining).", True),
+    ("cargo test | tail -2", "test result: ok. 5 passed; 0 failed; 0 ignored; finished in 0.01s", True),
+    ("pnpm test 2>&1 | tail -5", "[ELIFECYCLE] Test failed. See above for more details.", False),
+    ("pytest missing.py | tail -2", "no tests ran in 0.01s", False),
+    ("npm test 2>&1 | tail -4", "ℹ pass 0\nℹ fail 1\nℹ cancelled 0", False),
+    ("npm test 2>&1 | grep -E '(pass|fail)'", "pass 1\nfail 0", True),
+    ("pytest -q > out.txt 2>&1; echo \"exit=$?\"", "exit=1", False),
+    ("pytest -q > out.txt 2>&1; echo \"exit $?\"", "exit 0", True),
+    ("ruff check src --output-format=concise | head -1", "src/a.py:1:8: F401 [*] `os` imported but unused", False),
+    ("npx vitest run | tail -4", " Test Files  1 failed | 2 passed (3)\n      Tests  1 failed | 9 passed (10)", False),
+    ("pytest -q | tail -1; pytest -q tests/b.py | tail -1", "1 passed in 0.1s\n1 failed in 0.2s", False),
+    ("pnpm test | tail -1", "Done", None),  # nothing in it says how the tests went
+    ("pytest -q -s tests/a.py", "ERROR: 3 errors in 2 files\n1 passed in 0.01s", True),  # the exit code says so
+    ("ls nope.txt; pytest -q tests/a.py", "ls: nope.txt: No such file or directory\n1 passed in 0.01s", True),
+    ("python -m unittest a 2>&1 | tail", "[Errno 2] No such file or directory: 'nope'\nRan 1 test in 0.001s\n\nOK", True),
+    ("cat results.txt", "1 failed, 3 passed in 0.42s", True),  # not a check: only a file about one
+])
+@pytest.mark.parametrize("agent, event, wrap", [
+    ("claude-code", "PostToolUse", lambda text: {"tool_response": {"stdout": text, "stderr": "", "interrupted": False}}),
+    ("codex", "PostToolUse", lambda text: {"tool_response": "Exit code: 0\nOutput:\n" + text}),
+    ("cursor", "postToolUse", lambda text: {"tool_output": json.dumps({"output": text, "exitCode": 0})}),
+])
+def test_a_failed_check_is_seen_behind_a_pipe(agent, event, wrap, command, printed, success):
+    payload = {"session_id": "s", "conversation_id": "s", "tool_name": "Bash", "tool_input": {"command": command}}
+    seen = hooks.normalize(agent, event, {**payload, **wrap(printed)})
+    assert seen.success is success and bool(seen.error) is (success is False)
+
+
 # Payload shapes below were captured from live codex-cli 0.154 sessions: shell results carry no exit code.
 CODEX_FAILED_PYTEST = (
     "FF                                                                       [100%]\r\n"
@@ -160,11 +192,12 @@ def test_codex_shell_failures_are_read_from_output(command, response, success):
     assert event.success is success
 
 
-def test_claude_code_post_tool_use_output_is_not_reinterpreted():
-    event = hooks.normalize("claude-code", "PostToolUse", {"session_id": "s", "tool_name": "Bash",
-                                                           "tool_input": {"command": "python -m pytest -q"},
-                                                           "tool_response": CODEX_FAILED_PYTEST})
-    assert event.success is True, "Claude Code reports failures through PostToolUseFailure"
+def test_claude_code_output_is_reinterpreted_only_for_checks():
+    # Claude Code reports a failed call through PostToolUseFailure; only a check behind a pipe can hide its result.
+    payload = {"session_id": "s", "tool_name": "Bash", "tool_response": {"stdout": CODEX_FAILED_PYTEST, "stderr": ""}}
+    for command, success in (("python run_all.py", True), ("python -m pytest -q | tail", False)):
+        event = hooks.normalize("claude-code", "PostToolUse", {**payload, "tool_input": {"command": command}})
+        assert event.success is success
 
 
 def test_codex_apply_patch_exit_code_zero_is_success():
@@ -267,13 +300,39 @@ def test_claude_hooks_reuse_runner_project_area_across_implementation_plan_and_f
         {**base, "prompt": "Where is the implementation plan committed?"},
         factory,
     )
-    # ADR 0001, Phase B: the area Reflex is still matched for the follow-up, but its generic "related work seen
-    # here" text is no longer handed to the model unasked; an explicit plan request (the full text) still shows it.
+    # ADR 0001, Phase B: nothing generic is handed to the model unasked.
     assert "additionalContext" not in third
     engine = factory(project)
     follow_up = engine.store.latest("claude-code", base["session_id"])
     context = engine.store.list("Context", "task_id", follow_up.task_id, limit=1)[0]
-    assert engine.store.get_reflex(context.reflex_id).name == "Bitbucket runner work" and not context.injected
-    assert "Project-area memory:" in context.text
+    assert not context.injected
     assert "inspect-first" not in context.text
     assert "test-first" not in context.text
+
+
+def test_a_check_started_in_the_background_is_not_a_pass(project, factory):
+    approve(project)
+    payload = {"session_id": "s", "cwd": str(project), "tool_name": "Bash", "tool_use_id": "b1",
+               "tool_input": {"command": "pytest -q", "run_in_background": True}}
+    call("claude-code", "PreToolUse", payload, factory)
+    call("claude-code", "PostToolUse", {**payload, "tool_response": {"stdout": "", "stderr": "", "backgroundTaskId": "x"}},
+         factory)
+    assert [c.category for c in factory(project).store.list("ToolCall")] == ["shell"]
+
+
+def test_a_later_command_failing_does_not_fail_a_check_that_passed():
+    payload = {"session_id": "s", "tool_name": "Bash", "tool_input": {"command": "pytest -q; ls nope.txt"},
+               "error": "Exit code 2\n4 passed in 0.10s\nls: cannot access 'nope.txt': No such file or directory"}
+    assert hooks.normalize("claude-code", "PostToolUseFailure", payload).success is True
+    payload["error"] = "Exit code 2\n1 failed, 3 passed in 0.10s\nls: cannot access 'nope.txt'"
+    assert hooks.normalize("claude-code", "PostToolUseFailure", payload).success is False
+
+
+def test_changing_into_an_enabled_repository_is_enough_to_record_there(project, factory, tmp_path):
+    approve(project)
+    outside = tmp_path / "elsewhere"
+    outside.mkdir()
+    payload = {"session_id": "s", "cwd": str(outside), "tool_name": "Bash", "tool_use_id": "1",
+               "tool_input": {"command": f'cd "{project.as_posix()}" && python -m pytest -q'}}
+    call("claude-code", "PreToolUse", payload, factory)
+    assert [c.category for c in factory(project).store.list("ToolCall")] == ["test"]

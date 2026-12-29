@@ -7,6 +7,7 @@ from pathlib import Path
 
 from . import __version__
 from .claude_ui import claude_settings_path
+from .project_memory import read_json
 from .project import approval, approve, home, project_resolution, project_root, revoke
 
 AGENT_CHOICES = ["claude-code", "codex", "cursor", "opencode"]
@@ -73,7 +74,7 @@ def cmd_install(args) -> int:
     if not args.dry_run:
         print("  memory      enabled")
         print("  storage     local")
-        print("\n  [ok] reflex active")
+        print("\n  [ok] memory active")
         if args.agent == "codex":
             print("\nCodex requires one trust step: open /hooks and approve the OpenReflex entries.")
     if shutil.which("openreflex") is None:
@@ -152,14 +153,6 @@ def cmd_status(args) -> int:
     print(f"  hints: {data['evidence']['verdict']['line']}")
     print(f"  enabled: {data['enabled']}   agents: {', '.join(data['engagement']['agents']) or '-'}")
     print(f"  tasks: {data['engagement']['tasks']}   experiences: {data['engagement']['experiences']}   lessons: {data['lessons']}")
-    reflexes = data["project_reflexes"]
-    print(f"  project reflex: {reflexes['project_state']} · {reflexes['project_support']} supporting experience(s)")
-    specialised = []
-    for key in ("learning", "learned", "proven", "stale"):
-        count = int(reflexes.get(key, 0) or 0)
-        if count:
-            specialised.append(f"{count} {key}")
-    print("  specialised reflexes: " + (" / ".join(specialised) if specialised else "learning from project evidence"))
     print(f"  first session captured: {data['activation']['first_session_captured']}   "
           f"seconds to first task: {data['activation']['seconds_to_first_task']}")
     print(f"  tasks that used prior experience: {reuse['benefit_rate']}")
@@ -173,8 +166,8 @@ def cmd_status(args) -> int:
           f"{holdout['shown']['model_tokens']} shown vs {holdout['held_out']['model_tokens']} held out "
           f"(n={holdout['shown']['n']}/{holdout['held_out']['n']}, change {holdout['model_token_change']})")
     prevented = data["prevented"]
-    print(f"  repeated failing calls refused: {prevented['blocked_retries']}   known fixes shown: "
-          f"{prevented['known_fixes_shown']}   /clear suggestions: {prevented['context_reset_hints']}")
+    print(f"  repeated failing calls refused: {prevented['blocked_retries']}   "
+          f"/clear suggestions: {prevented['context_reset_hints']}")
     print(f"  path checks: {path_check['comparisons']}   better option found: {path_check['better_option_found']}   "
           f"routing agreement: {routing['agreement']}")
     overhead = data["openreflex_overhead"]
@@ -348,16 +341,8 @@ def cmd_self(args) -> int:
     return 2
 
 
-def _json(path: Path) -> dict:
-    try:
-        value = json.loads(path.read_text(encoding="utf-8"))
-        return value if isinstance(value, dict) else {}
-    except (OSError, ValueError):
-        return {}
-
-
 def _claude_plugin_enabled() -> bool:
-    settings = _json(claude_settings_path())
+    settings = read_json(claude_settings_path())
     enabled = settings.get("enabledPlugins")
     if isinstance(enabled, dict):
         return any("openreflex" in str(name).lower() and value is not False for name, value in enabled.items())
@@ -434,6 +419,9 @@ def cmd_forget(args) -> int:
         print(f"This deletes all OpenReflex data for {project} ({directory}). Re-run with --yes to confirm.")
         return 1
     shutil.rmtree(directory, ignore_errors=True)
+    if directory.exists():
+        print(f"Not deleted: another program is using files in {directory}. Close your agent sessions and run this again.")
+        return 1
     print(f"Deleted {directory}.")
     return 0
 
@@ -452,7 +440,7 @@ def cmd_benchmark(args) -> int:
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="openreflex", description="Ambient execution intelligence for coding agents.",
-        epilog="Also available: tui, memory, reflexes, tokens, statusline (run `openreflex <name> --help` for details).",
+        epilog="Also available: tui, memory, tokens, statusline (run `openreflex <name> --help` for details).",
     )
     parser.add_argument("--version", action="version", version=__version__)
     sub = parser.add_subparsers(dest="command", required=True)

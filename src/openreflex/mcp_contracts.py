@@ -144,24 +144,6 @@ class ExecutionControlMetrics(BaseModel):
     tasks_within_tool_call_budget: float | None = Field(description="Share of measured tasks finishing within the tool-call budget.")
 
 
-class ProjectReflexMetrics(BaseModel):
-    visible: int = Field(ge=0, description="Project and specialised Reflexes currently surfaced.")
-    project_state: Literal["cold", "learning", "learned", "proven", "stale"] = Field(
-        description="Current maturity of the root Project Reflex."
-    )
-    project_support: int = Field(ge=0, description="Captured experiences supporting the root Project Reflex.")
-    specialised_total: int = Field(ge=0, description="Number of specialised area/procedure Reflexes.")
-    learning: int = Field(ge=0, description="Specialised Reflexes still accumulating evidence.")
-    learned: int = Field(ge=0, description="Specialised Reflexes promoted after repeated successful executions.")
-    proven: int = Field(ge=0, description="Specialised Reflexes backed by repeated checks seen passing.")
-    stale: int = Field(ge=0, description="Previously learned Reflexes contradicted by newer evidence.")
-    credit_signals: int = Field(ge=0, description="Action-level execution-credit signals stored across surfaced Reflexes.")
-    credit_spine_actions: int = Field(
-        ge=0,
-        description="Action signals with enough repeated evidence to participate in compressed Reflex procedures.",
-    )
-
-
 class ProjectInsightsResult(BaseModel):
     project: str = Field(description="Local project path represented by this Experience Graph.")
     activation: ActivationMetrics = Field(description="Activation and first-use metrics.")
@@ -174,5 +156,4 @@ class ProjectInsightsResult(BaseModel):
     routing: RoutingMetrics = Field(description="Recommendation agreement with retrospective realised performance.")
     live_alerts: dict[str, int] = Field(description="Counts of loop, repetition, stagnation, context and budget alerts.")
     execution_control: ExecutionControlMetrics = Field(description="Runtime verdict and budget-adherence metrics.")
-    project_reflexes: ProjectReflexMetrics = Field(description="Project-specific reusable procedures learned from execution evidence.")
     lessons: int = Field(ge=0, description="Number of extracted lessons retained in this project.")

@@ -1,5 +1,8 @@
 # OpenReflex, end to end: a real Claude Code session, then the next one
 
+> **Recorded with 0.3.0.** Current versions add less: the working approach and the "Likely relevant files" line are no
+> longer handed to the model. See the changelog.
+
 Everything below was captured on 2026-09-14 from real, interactive Claude Code sessions (v2.1.270, Sonnet 5) on
 Windows 11, with OpenReflex 0.3.0 installed the normal way. The terminal images are unedited window captures with the
 empty prompt box cropped off the bottom. The transcript excerpts come from Claude Code's own session logs.
@@ -36,7 +39,7 @@ OPENREFLEX / CONNECT
   memory      enabled
   storage     local
 
-  [ok] reflex active
+  [ok] memory active
 ```
 
 That writes Claude Code hooks and the MCP server entry for this project. Nothing else changes: you open Claude Code
@@ -223,7 +226,8 @@ The budget for a novel task is widened (1.5x by default, never past a limit you 
 Per tool call OpenReflex keeps the tool name, a coarse category, a fingerprint of the arguments, project-relative file
 paths, pass or fail, duration, output size and a masked one-line error signature. It does not keep file contents,
 command text, tool output, transcripts or paths outside the project. The prompt is kept as a task description with
-secrets redacted. Everything lives in one SQLite file under `~/.openreflex/`, and `openreflex forget --yes` deletes it.
+secrets redacted. It lives under `~/.openreflex/`: one folder per
+project with a SQLite file and small state files, which `openreflex forget --yes` deletes, plus shared logs.
 
 ## Reproduce it
 

@@ -19,10 +19,12 @@ import sqlite3
 import time
 import traceback
 from dataclasses import dataclass, field
+from pathlib import Path
 
 from .engine import Engine, is_substantial
-from .privacy import categorize
-from .project import approval, log_error, project_root, should_notify_unapproved
+from .privacy import VERIFICATION, categorize, named_files, shows_exit_code
+from .project import (approval, approved_repository, log_error, project_resolution, project_root, register_session,
+                      should_notify_unapproved)
 
 AGENTS = ("claude-code", "codex", "cursor", "opencode")
 
@@ -36,7 +38,7 @@ class Event:
     tool: str = ""
     tool_id: str | None = None
     arguments: object = field(default_factory=dict)
-    success: bool = True
+    success: bool | None = True  # None: the result was not seen
     error: str | None = None
     output_chars: int = 0
     assistant_response_chars: int = 0
@@ -83,20 +85,32 @@ def response_failure(response: object) -> tuple[bool, str | None]:
     return False, None
 
 
-OUTPUT_FAILURE = re.compile(
+CHECK_FAILED = re.compile(
     r"(?im)"
-    r"\b\d+ (failed|errors?)\b.*\bin \d"
-    r"|^={3,} (FAILURES|ERRORS) ={3,}"
-    r"|^FAILED \((failures|errors)="
-    r"|^Tests?:\s+\d+ failed"
-    r"|^(--- )?FAIL\b"
+    r"^(?:=+ )?(?:\d+ \w+, )*[1-9]\d* (?:failed|errors?)\b.* in \d[\d.]*m?s"
+    r"|^={3,} (?:FAILURES|ERRORS) ={3,}|^FAILED \S+::|^no tests ran in |^ERROR: (?:file or directory )?not found"
+    r"|^FAILED \((?:failures|errors)="
+    r"|^\s*(?:Tests?|Test Files|Test Suites):?\s+[1-9]\d* failed|^\s*[1-9]\d* failing\b"
+    r"|^\S* ?fail [1-9]\d*\s*$"  # node --test
+    r"|^(?:--- )?(?-i:FAIL)\b"
     r"|test result: FAILED"
-    r"|error(\[E\d+\])?: could not compile|^error\[E\d+\]"
+    r"|error(?:\[E\d+\])?: could not compile|^error\[E\d+\]"
     r"|\berror TS\d+:"
     r"|✖ \d+ problems?"
-    r"|^Found \d+ errors?\b"
-    r"|npm ERR!|ERR_PNPM_|Command failed with exit code [1-9]"
+    r"|^\S+?:\d+:\d+: (?:[A-Z]{1,4}\d{2,4}|error)\b"  # one lint finding per line
+    r"|^Found [1-9]\d* errors?\b(?!.*\b0 remaining)"
+    r"|npm ERR!|^npm error|ELIFECYCLE|Test failed\. See above|ERR_PNPM_|Command failed with exit code [1-9]"
+    r"|^exit(?: ?code)?\s*[=:]?\s*[1-9]\d*\s*$"
     r"|BUILD FAILED|^FAILURE: Build failed"
+)
+CHECK_PASSED = re.compile(
+    r"(?im)"
+    r"^(?:=+ )?(?:\d+ \w+, )*\d+ passed\b.* in \d|^OK\b"
+    r"|^\s*(?:Tests?|Test Files|Test Suites):?\s+\d+ passed|^\s*\d+ passing\b|^\S* ?fail 0\s*$"
+    r"|test result: ok|^ok\s+\S+\s+[\d.(]"
+    r"|All checks passed|\b0 remaining\b|^Success: no issues|already formatted|^\d+ files? left unchanged|\b0 errors\b"
+    r"|\bbuilt in \d|Compiled successfully|BUILD SUCCESS|^\s*Finished .* in \d|Build succeeded"
+    r"|^exit(?: ?code)?\s*[=:]?\s*0\s*$"
 )
 SHELL_FAILURE = re.compile(
     r"(?i)is not recognized as (the name of a cmdlet|an internal or external command)"
@@ -104,13 +118,38 @@ SHELL_FAILURE = re.compile(
 )
 
 
-def output_failure(category: str, output: str) -> tuple[bool, str | None]:
+def call_result(agent: str, event: "Event", response: object) -> tuple[bool | None, str | None]:
+    """Whether a finished call succeeded, and its error. None: a check whose result cannot be seen.
+
+    A check behind a pipe exits 0 whatever it found, and on real sessions 341 of 361 failing checks were run that way.
+    So the exit code counts only when it is the check's own; otherwise the check's own summary has to say how it went.
+    """
+    failed, error = response_failure(response)
+    if failed:
+        return False, error
+    text = response if isinstance(response, str) else ""
+    if isinstance(response, dict):
+        text = "\n".join(str(response.get(key) or "") for key in ("stdout", "stderr", "output"))
+    exit_code = agent == "claude-code" or (isinstance(response, dict) and "exitCode" in response) \
+        or bool(EXIT_CODE.search(text[:400]))
+    if categorize(event.tool, event.arguments) in VERIFICATION:
+        if isinstance(response, dict) and response.get("backgroundTaskId"):
+            return None, None  # only started
+        if exit_code and shows_exit_code(event.arguments):
+            return True, None
+        return printed_result(EXIT_CODE.sub("", text, count=1) if isinstance(response, str) else text)  # not Codex's own
+    if agent == "codex" and not exit_code and len(text) < 800 and SHELL_FAILURE.search(text):
+        return False, text
+    return True, None
+
+
+def printed_result(output: str) -> tuple[bool | None, str | None]:
     tail = output[-6000:]
-    if len(output) < 800 and SHELL_FAILURE.search(output):
-        return True, output
-    if category in {"test", "lint", "build"} and OUTPUT_FAILURE.search(tail):
-        return True, tail[-4000:]
-    return False, None
+    if CHECK_FAILED.search(tail):
+        return False, tail
+    if CHECK_PASSED.search(tail):
+        return True, None
+    return (False, output) if len(output) < 800 and SHELL_FAILURE.search(output) else (None, None)
 
 
 def detect_agent(agent: str, payload: dict) -> str:
@@ -150,13 +189,13 @@ def normalize(agent: str, name: str, payload: dict) -> Event:
             interrupted = payload.get("is_interrupt") is True
             event.error = "interrupted by user" if interrupted else _message(payload.get("error"), "tool failed")
             event.output_chars = _size(payload.get("error"))
+            if not interrupted and categorize(event.tool, event.arguments) in VERIFICATION \
+                    and not shows_exit_code(event.arguments) and printed_result(EXIT_CODE.sub("", event.error, count=1))[0]:
+                event.success, event.error = True, None  # the check passed; something else in the command failed
         elif name == "PostToolUse":
             response = payload.get("tool_response")
             event.output_chars = _size(response)
-            failed, error = response_failure(response)
-            if agent == "codex" and not failed and isinstance(response, str) and not EXIT_CODE.search(response[:400]):
-                failed, error = output_failure(categorize(event.tool, event.arguments), response)
-            event.success, event.error = not failed, error
+            event.success, event.error = call_result(agent, event, response)
         elif name == "Stop":
             message = _text(payload, "last_assistant_message").strip()
             event.assistant_response_chars = len(message)
@@ -187,8 +226,7 @@ def normalize(agent: str, name: str, payload: dict) -> Event:
                 parsed = json.loads(output) if isinstance(output, str) else output
             except ValueError:
                 parsed = output
-            failed, error = response_failure(parsed)
-            event.success, event.error = not failed, error
+            event.success, event.error = call_result(agent, event, parsed)
         return event
 
     if agent == "opencode":
@@ -235,6 +273,38 @@ def render(agent: str, name: str, context: str | None, notice: str | None = None
     return ""
 
 
+def follow_files(agent: str, event: Event, project: Path, engine_factory) -> Path:
+    """Record a session started outside any repository (a home folder) in the enabled repository it works on.
+
+    The first file in one moves the session there; after that only an edit in another does, so a look at a
+    neighbouring repository does not split the task.
+    """
+    start = project_resolution(event.cwd)
+    if not str(start["source"]).endswith("/directory"):
+        return project
+    if str(project) != start["project"] and categorize(event.tool, event.arguments) != "edit":
+        return project
+    base = Path(event.cwd or start["project"])
+    found = next(filter(None, map(approved_repository, named_files(event.arguments, base, base, folders=True))), None)
+    if found is None or found == project:
+        return project
+    task = None
+    if approval(project):
+        engine = engine_factory(project)
+        try:
+            task = engine.leave(agent, event.session)
+        finally:
+            engine.close()
+    register_session(found, event.session)
+    if task:
+        engine = engine_factory(found)
+        try:
+            engine.prompt(agent, event.session, task, can_inject=False)
+        finally:
+            engine.close()
+    return found
+
+
 def handle(agent: str, name: str, payload: dict, engine_factory=Engine) -> str:
     agent = detect_agent(agent, payload)
     name = name or payload.get("hook_event_name") or payload.get("event") or ""
@@ -243,6 +313,8 @@ def handle(agent: str, name: str, payload: dict, engine_factory=Engine) -> str:
     if event.kind == "ignored" or not event.session or (event.kind in ("tool_start", "tool_end") and not event.tool):
         return render(agent, name, None)
     project = project_root(event.cwd, hook_session=event.session)
+    if event.kind == "tool_start":
+        project = follow_files(agent, event, project, engine_factory)
     if not approval(project):
         notice = None
         if event.kind in ("session_start", "prompt") and should_notify_unapproved(project):
@@ -264,7 +336,8 @@ def handle(agent: str, name: str, payload: dict, engine_factory=Engine) -> str:
         notice = None
         if event.kind == "session_start":
             # /clear starts a new session: hand it the cleared task's summary instead of its full history.
-            context = engine.handoff(agent) if event.source == "clear" else None
+            context = (engine.handoff(agent) if event.source == "clear" else
+                       engine.recovery(agent, event.session) if event.source == "compact" else None)
         elif event.kind == "prompt":
             hint = engine.context_reset_hint(agent, event.session, event.prompt) if agent == "claude-code" else None
             context = engine.prompt(agent, event.session, event.prompt, can_inject=agent != "cursor")
@@ -276,11 +349,11 @@ def handle(agent: str, name: str, payload: dict, engine_factory=Engine) -> str:
                 if reason:
                     return render_deny(reason)
             context = engine.tool_start(agent, event.session, event.tool_id, event.tool, event.arguments,
-                                        deliverable=name in CONTEXT_EVENTS.get(agent, ()))
+                                        deliverable=name in CONTEXT_EVENTS.get(agent, ()), cwd=event.cwd)
         elif event.kind == "tool_end":
             context = engine.tool_end(agent, event.session, event.tool_id, event.tool, event.arguments,
                                       event.success, event.error, event.output_chars,
-                                      deliverable=name in CONTEXT_EVENTS.get(agent, ()))
+                                      deliverable=name in CONTEXT_EVENTS.get(agent, ()), cwd=event.cwd)
             if agent == "claude-code":
                 notice = engine.take_notice(agent, event.session)
         elif event.kind == "compaction":

@@ -20,7 +20,7 @@ from .mcp_contracts import (
     SearchExperienceResult,
 )
 from .project import approval, approve, project_root
-from .reflexes import display_reflexes, display_state
+from .project_memory import update_state
 from .routing import Limits
 
 INSTRUCTIONS = """OpenReflex runs ambiently through lifecycle hooks. Normal coding-agent work does not require
@@ -115,7 +115,7 @@ def build_server(project: Path) -> FastMCP:
                                                                         "Default: no cap.")] = None,
     ) -> str:
         """Plan a task from this project's past experience.
-        Returns: plain text with the learned project Reflex procedure when one applies; otherwise a neutral working
+        Returns: plain text with a working
         approach, relevant past experience, budget, likely files/sources and lessons. Internal strategy names and
         candidate scores are deliberately omitted from this normal surface; use get_candidate_paths for diagnostics.
         Use when: starting any substantial coding, investigation, research, analysis, review, planning or reasoning task
@@ -206,43 +206,6 @@ def build_server(project: Path) -> FastMCP:
         Errors: 'No execution recorded yet' before any task was planned; a 'not enabled' message until the
         project is approved."""
         return run(lambda e: e.paths())
-
-    @tool("Get project Reflexes", READ)
-    def get_project_reflexes() -> str:
-        """Show the project Reflex and specialised procedures OpenReflex is learning from repeated work.
-        Returns: the root Project Reflex after the first captured experience, plus specialised Reflexes with
-        learning/learned/proven/stale maturity, support/verification counts and procedure steps.
-        Use when: the user asks what OpenReflex has learned specifically about this project, which reusable procedures
-        exist, or how a named Reflex works.
-        Not for: backend routing internals or generic strategies (use get_candidate_paths for those diagnostics).
-        Side effects: may refresh derived local Reflex data from already-captured evidence; touches no project files.
-        Errors: a 'not enabled' message is returned until the project is approved."""
-        def operation(e: Engine):
-            reflexes = display_reflexes(e.store)
-            if not reflexes:
-                return "OPENREFLEX / PROJECT REFLEXES\n\nProject Reflex warming · capture the first substantial task."
-            lines = ["OPENREFLEX / PROJECT REFLEXES", ""]
-            for reflex in reflexes:
-                lines.append(
-                    f"{reflex.name} · {display_state(reflex)} · {reflex.support_count} supporting · {reflex.success_count} successful · "
-                    f"{reflex.verified_count} verified"
-                )
-                if reflex.family == "project-root":
-                    lines.append("  scope: whole project · cross-task · cross-mode")
-                elif reflex.procedure:
-                    lines.append("  " + " -> ".join(reflex.procedure))
-                spine = [signal for signal in reflex.credit_graph if signal.get("spine")]
-                if spine:
-                    lines.append(
-                        "  credit spine: " + " -> ".join(
-                            f"{signal['action']} ({float(signal['credit']):.2f})"
-                            for signal in spine[:5]
-                        )
-                    )
-                elif reflex.credit_graph:
-                    lines.append(f"  credit: learning from {len(reflex.credit_graph)} action signal(s)")
-            return "\n".join(lines)
-        return run(operation)
 
     @tool("Get Reflex Score", READ)
     def get_reflex_score() -> ReflexScoreResult:
@@ -435,6 +398,7 @@ def build_server(project: Path) -> FastMCP:
             return "Not forgotten: pass confirm=true only after the user explicitly asked to forget this task."
         def operation(e: Engine):
             removed = e.forget_experience(experience_id)
+            update_state(project, flow=[])  # the pane's recent recaps may quote it
             detail = ", ".join(f"{count} {kind}" for kind, count in sorted(removed.items()))
             return f"Forgotten: {detail} removed from this project's memory."
         return run(operation)

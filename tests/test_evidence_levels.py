@@ -47,7 +47,7 @@ def outcome_of(factory, project, session) -> Outcome:
 
 EDIT = ("Edit", {"file_path": "src/auth.py"}, None)
 TEST_PASSES = ("Bash", {"command": "pytest -q"}, None)
-TEST_FAILS = ("Bash", {"command": "pytest -q"}, "E   AssertionError: expired token accepted")
+TEST_FAILS = ("Bash", {"command": "pytest -q"}, "FAILED tests/test_auth.py::test_expired - AssertionError: expired token accepted")
 
 
 def test_a_check_seen_passing_after_the_last_edit_is_check_passed(project, factory, clock):
@@ -130,24 +130,6 @@ def test_an_unknown_level_is_refused():
     with pytest.raises(ValueError):
         Outcome(execution_id="e", status="success", evidence="", evidence_level="trust me", elapsed_seconds=1.0,
                 tool_calls=1, failures=0, output_tokens_estimate=0)
-
-
-def test_reflexes_count_checks_seen_passing(project, factory, clock):
-    approve(project)
-    for index in range(4):
-        steps(project, factory, clock, f"checked-{index}", [EDIT, TEST_PASSES])
-    assert max(r.verified_count for r in factory(project).store.list_reflexes()) == 4
-
-
-def test_reflexes_do_not_count_agent_reports_as_verified(project, factory, clock):
-    approve(project)
-    for index in range(4):
-        steps(project, factory, clock, f"said-{index}", [EDIT], stop=False)
-        factory(project).record_outcome("success", "done")
-        call("claude-code", "Stop", {"session_id": f"said-{index}", "cwd": str(project)}, factory)
-    reflexes = factory(project).store.list_reflexes()
-    assert reflexes and max(r.verified_count for r in reflexes) == 0
-    assert max(r.success_count for r in reflexes) == 4  # the reports still count as successes, just not verified
 
 
 def test_run_task_helper_now_ends_check_passed(project, factory, clock):

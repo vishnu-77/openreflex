@@ -4,7 +4,7 @@ from dataclasses import dataclass
 
 from .models import Execution, ToolCall
 from .policy import Policy, load_policy
-from .privacy import PROGRESS
+from .privacy import PROGRESS, UNCHANGING
 from .routing import Budget
 
 
@@ -17,7 +17,7 @@ class Alert:
 
 
 def detect(execution: Execution, calls: list[ToolCall], budget: Budget, now: float, active_seconds: float = 0,
-           policy: Policy | None = None, known_fix: bool = False) -> list[Alert]:
+           policy: Policy | None = None, edits_expected: bool = True) -> list[Alert]:
     cfg = policy or load_policy()
     values = cfg.table("detectors")
     severity = cfg.table("detectors.severity")
@@ -26,12 +26,17 @@ def detect(execution: Execution, calls: list[ToolCall], budget: Budget, now: flo
 
     repeat_window = int(values["recent_repeat_window"])
     recent = calls[-repeat_window:]
-    counts: dict[str, int] = {}
+    # Only the same call with the same result is a repeat, and only while nothing else could have changed the result.
+    counts: dict[tuple, int] = {}
     for call in recent:
-        counts[call.fingerprint] = counts.get(call.fingerprint, 0) + 1
+        if call.category not in UNCHANGING | PROGRESS or call.category == "edit":
+            counts = {key: count for key, count in counts.items() if key[0] == call.fingerprint}
+        key = (call.fingerprint, call.status, call.error_signature)
+        counts[key] = counts.get(key, 0) + 1
     repeated = max(counts.values(), default=0)
     if repeated >= int(values["repeat_threshold"]):
-        name = next(c.name for c in reversed(recent) if counts[c.fingerprint] == repeated)
+        fp = next(key[0] for key, count in counts.items() if count == repeated)
+        name = next(c.name for c in recent if c.fingerprint == fp)
         alerts.append(Alert("repeated_action", float(severity["repeated_action"]),
                             f"the same {name} call ran {repeated}x in the last {len(recent)} calls"))
 
@@ -57,11 +62,11 @@ def detect(execution: Execution, calls: list[ToolCall], budget: Budget, now: flo
     idle = now - execution.last_progress_at
     implementing = any(c.category in PROGRESS for c in calls)
     stagnation_calls = int(values["stagnation_calls"])
-    # Exploring is slow by nature, so it gets more room, unless a known fix already says where the change goes.
-    threshold = stagnation_calls if implementing or known_fix else round(
+    # Exploring is slow by nature, so it gets more room.
+    threshold = stagnation_calls if implementing else round(
         float(values["exploration_stagnation_multiplier"]) * stagnation_calls)
     enough_for_time = len(since_progress) >= int(values["minimum_stagnation_calls_with_time"])
-    if len(since_progress) >= threshold or (
+    if (len(since_progress) >= threshold and (edits_expected or implementing)) or (
         implementing and idle >= float(values["stagnation_seconds"]) and enough_for_time
     ):
         kinds = sorted({c.category for c in since_progress})
