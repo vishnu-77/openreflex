@@ -9,7 +9,7 @@ import re
 from collections import Counter
 
 from .models import CandidatePath, Execution, Experience, Lesson, Outcome, Status, ToolCall
-from .privacy import VERIFICATION
+from .privacy import FAILED_TEST, PROGRESS, UNCHANGING, VERIFICATION
 from .routing import utility
 
 IDLE_GAP_CAP = 300  # waiting on the user between turns is not execution time
@@ -132,10 +132,9 @@ def _key(*parts: str) -> str:
 # Says that something failed, not what: exit codes, fallbacks and a runner's closing totals.
 GENERIC_ERROR = re.compile(r"exit code:? \S+|\w+ failed|no completion observed|"
                            r"(?:Found )?<n> (?:errors?|failed|passed|problems?)\b.*|[=!-]{2,} .* [=!-]{2,}|"
-                           r"\[?ELIFECYCLE.*|.*Test failed\. See above.*|error: test failed.*|FAILED \(.*|npm (?:ERR!|error).*|"
-                           r"AssertionError \[ERR_ASSERTION\]: Expected .*", re.I)
+                           r"\[?ELIFECYCLE.*|.*Test failed\. See above.*|error: test failed.*|FAILED \(.*|"
+                           r"npm (?:ERR!|error).*", re.I)
 MAX_FIX_FILES = 3
-MAY_CHANGE_FILES = {"shell", "mcp", "other", "delegate"}  # calls whose edits are not seen
 
 
 def is_specific(lesson: Lesson) -> bool:
@@ -170,7 +169,7 @@ def extract_lessons(experience: Experience, calls: list[ToolCall], fixes: list[t
         add("files", tuple(edited[:5]), f"Changes for this kind of task landed in: {shown}.", 0.55, [])
 
     for failed, passed, edits in fixes:
-        if failed.error_signature and not GENERIC_ERROR.fullmatch(failed.error_signature):
+        if FAILED_TEST.match(failed.error_signature or ""):  # any other error can come from anywhere
             where = ", ".join(sorted({f for edit in edits for f in edit.files}))
             add("resolution", (failed.error_signature,),
                 f"\"{failed.error_signature}\" (from {failed.category}) was resolved by an edit in {where}; "
@@ -211,7 +210,7 @@ def proven_fixes(calls: list[ToolCall]) -> list[tuple[ToolCall, ToolCall, list[T
                     continue
                 del open_failures[key]
                 between = [edit for at, edit in edits if at > failed_at]
-                unseen = any(c.category in MAY_CHANGE_FILES for c in calls[failed_at + 1:index])
+                unseen = any(c.category not in UNCHANGING | PROGRESS | {"vcs"} for c in calls[failed_at + 1:index])
                 if between and not unseen and len({f for edit in between for f in edit.files}) <= MAX_FIX_FILES:
                     fixes.append((failed, call, between))
     return fixes

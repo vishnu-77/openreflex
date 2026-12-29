@@ -92,7 +92,7 @@ def test_stalled_path_gets_a_pivot_recommendation(engine, clock):
 
 def test_a_stalled_proven_path_can_still_pivot_to_an_alternative_it_dominated_at_planning(engine, clock):
     from .conftest import run_task
-    fix = [("Bash", {"command": "python -m pytest -q"}, False, "E   AssertionError: expired token accepted"),
+    fix = [("Bash", {"command": "python -m pytest -q"}, False, "FAILED tests/test_auth.py::test_expired - AssertionError: expired token accepted"),
            ("Edit", {"file_path": "src/auth/session.py", "old_string": "a", "new_string": "b"}, True, None),
            ("Bash", {"command": "python -m pytest -q"}, True, None)]
     for i in range(3):

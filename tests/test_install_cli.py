@@ -267,3 +267,27 @@ def test_release_versions_agree():
     assert server["version"] == version and [p["version"] for p in server["packages"]] == [version]
     assert manifests == [version] * 3
     assert f"mcp-name: {server['name']}" in (PLUGIN.parents[1] / "README.md").read_text(encoding="utf-8")
+
+
+def test_installing_keeps_the_hooks_it_wrote(project, tmp_path, monkeypatch):
+    from openreflex.entrypoint import main
+    monkeypatch.setenv("USERPROFILE", str(tmp_path / "user"))
+    monkeypatch.setenv("HOME", str(tmp_path / "user"))
+    monkeypatch.delenv("OPENREFLEX_PLUGIN_VERSION", raising=False)
+    assert main(["install", "claude-code", "--project", str(project)]) == 0
+    settings = project / ".claude" / "settings.json"
+    assert "openreflex hook" in settings.read_text(encoding="utf-8")
+    # The first session runs through those hooks and must not remove them either.
+    start = json.dumps({"session_id": "s", "cwd": str(project), "source": "startup"}).encode()
+    monkeypatch.setattr(sys, "stdin", type("In", (), {"buffer": __import__("io").BytesIO(start)})())
+    main(["hook", "claude-code", "SessionStart"])
+    assert "openreflex hook" in settings.read_text(encoding="utf-8")
+
+
+def test_forget_says_so_when_files_are_still_in_use(project, monkeypatch, capsys):
+    from openreflex import cli
+    from openreflex.entrypoint import main
+    from openreflex.store import database_path
+    database_path(project).parent.mkdir(parents=True)
+    monkeypatch.setattr(cli.shutil, "rmtree", lambda *a, **k: None)  # what Windows does while a file is open
+    assert main(["forget", "--yes", "--project", str(project)]) == 1 and "Not deleted" in capsys.readouterr().out

@@ -127,11 +127,11 @@ def test_a_compaction_hands_back_the_files_and_the_last_check(repo):
         use(repo, "Read", file_path=str(repo / "src/auth.py"))
     use(repo, "Bash", command="cat src/api.py")
     (repo / "src/api.py").unlink()
-    use(repo, "Bash", command="pytest tests/test_auth.py", error="Exit code 1\nE   AssertionError: expired token accepted")
+    use(repo, "Bash", command="pytest tests/test_auth.py", error="Exit code 1\nFAILED tests/test_auth.py::test_expired - AssertionError: expired token accepted")
     assert call("SessionStart", repo, source="startup") in ("", "{}")
     note = call("SessionStart", repo, source="compact")
     assert "worked with most: src/auth.py, tests/test_auth.py." in note, "a deleted file is not offered"
-    assert "Last test: failed (AssertionError: expired token accepted)." in note
+    assert "Last test: failed (FAILED tests/test_auth.py::test_expired - AssertionError: expired token accepted)." in note
     use(repo, "Edit", file_path=str(repo / "src/auth.py"))
     assert "expired token accepted), before the latest edit." in call("SessionStart", repo, source="compact")
 

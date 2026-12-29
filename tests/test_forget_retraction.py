@@ -4,6 +4,7 @@ Forgetting again changes nothing.
 import pytest
 
 from openreflex.engine import Engine
+from openreflex.store import database_path
 
 from .conftest import run_task
 from .test_engine import FIX_SCRIPT
@@ -65,3 +66,16 @@ def test_forgetting_twice_changes_nothing_the_second_time(project, clock):
     with pytest.raises(ValueError):
         forget(project, clock, first.id)
     assert fixes(project, clock) == [1]
+
+
+def test_nothing_of_a_forgotten_task_stays_readable_on_disk(project, clock):
+    first = task(project, clock, "s1", "Fix the UNIQUEWORD login bug where expired tokens are accepted")
+    task(project, clock, "s2", "Fix the login bug where expired tokens are accepted again")
+    forget(project, clock, first.id)
+    folder = database_path(project).parent
+    assert not [f.name for f in folder.iterdir() if f.name.startswith("experience") and b"UNIQUEWORD" in f.read_bytes()]
+    engine = Engine(project, clock=clock)
+    try:  # the later task was shown the first one's fix
+        assert engine.store.list("Context") and not [c for c in engine.store.list("Context") if c.text or c.injected_text]
+    finally:
+        engine.close()

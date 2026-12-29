@@ -391,7 +391,9 @@ def _hook(argv: list[str]) -> int:
 
     if enabled and event in SESSION_EVENTS:
         if agent == "claude-code":
-            _best_effort("configure statusline", lambda: configure_statusline(project), "unavailable")
+            # The plugin replaces hooks kept in the project's own settings; without it those are the ones running now.
+            from_plugin = bool(os.environ.get("OPENREFLEX_PLUGIN_VERSION"))
+            _best_effort("configure statusline", lambda: configure_statusline(project if from_plugin else None), "unavailable")
             def _tokens_start():
                 from .usage import configured, ensure_receiver
                 register_session(project, session)
@@ -446,6 +448,9 @@ def _statusline() -> int:
 
 
 def _tui(argv: list[str]) -> int:
+    if argv and argv[0] in {"-h", "--help"}:
+        print("usage: openreflex tui [--project PATH]\n\nShow the project dashboard.")
+        return 0
     project = project_root(_project_arg(argv))
     if approval(project):
         _best_effort("TUI primer", lambda: ensure_background_refresh(project), "cold")
@@ -577,6 +582,10 @@ def _refresh_memory(project: Path, rebuild: bool = False) -> dict:
 
 
 def _memory(argv: list[str]) -> int:
+    if argv and argv[0] in {"-h", "--help"}:
+        print("usage: openreflex memory [status|refresh|rebuild] [--project PATH]\n\n"
+              "Show or refresh the project facts OpenReflex keeps.")
+        return 0
     project = project_root(_project_arg(argv))
     action = argv[0] if argv and not argv[0].startswith("-") else "status"
     if action in {"refresh", "rebuild"}:
@@ -670,8 +679,7 @@ def _tokens(argv: list[str]) -> int:
 def _augment_install(argv: list[str], result: int) -> None:
     if result != 0 or len(argv) < 2 or argv[1] != "claude-code" or "--dry-run" in argv:
         return
-    project = project_root(_project_arg(argv))
-    status = configure_statusline(project)
+    status = configure_statusline()  # without the project: cleaning it up would remove the hooks just written
     if status == "configured":
         print(f"  statusline  OpenReflex v{__version__} enabled")
     elif status == "preserved-existing":

@@ -27,7 +27,7 @@ def seed_experience(project, factory, clock, agent="claude-code"):
     base = {"session_id": "old", "cwd": str(project)}
     call(agent, "UserPromptSubmit", {**base, "prompt": "Fix the login bug where expired tokens are accepted"}, factory)
     # A failing test fixed by an edit leaves a resolution lesson: specific evidence worth injecting next time.
-    steps = [("Bash", {"command": "pytest -q"}, "E   AssertionError: expired token accepted"),
+    steps = [("Bash", {"command": "pytest -q"}, "FAILED tests/test_auth.py::test_expired - AssertionError: expired token accepted"),
              ("Edit", {"file_path": "src/auth.py"}, None), ("Bash", {"command": "pytest -q"}, None)]
     for index, (tool, arguments, error) in enumerate(steps):
         clock.advance(10)
@@ -146,6 +146,15 @@ def test_response_failure(response, failed):
     ("cargo test | tail -2", "test result: ok. 5 passed; 0 failed; 0 ignored; finished in 0.01s", True),
     ("pnpm test 2>&1 | tail -5", "[ELIFECYCLE] Test failed. See above for more details.", False),
     ("pytest missing.py | tail -2", "no tests ran in 0.01s", False),
+    ("npm test 2>&1 | tail -4", "ℹ pass 0\nℹ fail 1\nℹ cancelled 0", False),
+    ("pytest -q > out.txt 2>&1; echo \"exit=$?\"", "exit=1", False),
+    ("ruff check src --output-format=concise | head -1", "src/a.py:1:8: F401 [*] `os` imported but unused", False),
+    ("npx vitest run | tail -4", " Test Files  1 failed | 2 passed (3)\n      Tests  1 failed | 9 passed (10)", False),
+    ("pytest -q | tail -1; pytest -q tests/b.py | tail -1", "1 passed in 0.1s\n1 failed in 0.2s", False),
+    ("pnpm test | tail -1", "Done", None),  # nothing in it says how the tests went
+    ("pytest -q -s tests/a.py", "ERROR: 3 errors in 2 files\n1 passed in 0.01s", True),  # the exit code says so
+    ("ls nope.txt; pytest -q tests/a.py", "ls: nope.txt: No such file or directory\n1 passed in 0.01s", True),
+    ("python -m unittest a 2>&1 | tail", "[Errno 2] No such file or directory: 'nope'\nRan 1 test in 0.001s\n\nOK", True),
     ("cat results.txt", "1 failed, 3 passed in 0.42s", True),  # not a check: only a file about one
 ])
 @pytest.mark.parametrize("agent, event, wrap", [
@@ -156,7 +165,7 @@ def test_response_failure(response, failed):
 def test_a_failed_check_is_seen_behind_a_pipe(agent, event, wrap, command, printed, success):
     payload = {"session_id": "s", "conversation_id": "s", "tool_name": "Bash", "tool_input": {"command": command}}
     seen = hooks.normalize(agent, event, {**payload, **wrap(printed)})
-    assert seen.success is success and bool(seen.error) is not success
+    assert seen.success is success and bool(seen.error) is (success is False)
 
 
 # Payload shapes below were captured from live codex-cli 0.154 sessions: shell results carry no exit code.
@@ -307,3 +316,21 @@ def test_a_check_started_in_the_background_is_not_a_pass(project, factory):
     call("claude-code", "PostToolUse", {**payload, "tool_response": {"stdout": "", "stderr": "", "backgroundTaskId": "x"}},
          factory)
     assert [c.category for c in factory(project).store.list("ToolCall")] == ["shell"]
+
+
+def test_a_later_command_failing_does_not_fail_a_check_that_passed():
+    payload = {"session_id": "s", "tool_name": "Bash", "tool_input": {"command": "pytest -q; ls nope.txt"},
+               "error": "Exit code 2\n4 passed in 0.10s\nls: cannot access 'nope.txt': No such file or directory"}
+    assert hooks.normalize("claude-code", "PostToolUseFailure", payload).success is True
+    payload["error"] = "Exit code 2\n1 failed, 3 passed in 0.10s\nls: cannot access 'nope.txt'"
+    assert hooks.normalize("claude-code", "PostToolUseFailure", payload).success is False
+
+
+def test_changing_into_an_enabled_repository_is_enough_to_record_there(project, factory, tmp_path):
+    approve(project)
+    outside = tmp_path / "elsewhere"
+    outside.mkdir()
+    payload = {"session_id": "s", "cwd": str(outside), "tool_name": "Bash", "tool_use_id": "1",
+               "tool_input": {"command": f'cd "{project.as_posix()}" && python -m pytest -q'}}
+    call("claude-code", "PreToolUse", payload, factory)
+    assert [c.category for c in factory(project).store.list("ToolCall")] == ["test"]

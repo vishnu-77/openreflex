@@ -12,7 +12,8 @@ from .decision import DecisionSnapshot, make_snapshot, render_paths, render_reca
 from .models import (HARNESS_MESSAGE, VERIFIED_LEVELS, CandidatePath, Context, Execution, Experience, Lesson, Outcome,
                      Status, Task, ToolCall, ambient_text, evidence_level_of, is_harness_message, uid)
 from .policy import load_policy
-from .privacy import LOOKUP_CATEGORIES, PROGRESS, VERIFICATION, categorize, error_signature, file_paths, fingerprint, redact
+from .privacy import (FAILED_TEST, LOOKUP_CATEGORIES, PROGRESS, UNCHANGING, VERIFICATION, categorize, error_signature,
+                      file_paths, fingerprint, redact)
 from .project import is_repository
 from .routing import Budget, Limits, budget_for, candidates, classify, embed, limits_from_env, similarity, task_mode
 from .store import Store, database_path
@@ -28,7 +29,6 @@ UNTRACKED = "(task started without a captured prompt)"
 # Harness messages delivered as prompts: a subagent hand-back or a background-task notification
 # returns work to the current task rather than starting a new one.
 # Lessons about a concrete failure seen in this project; the other kinds are generic advice.
-UNCHANGING = {"read", "search", "web", "plan"}  # calls that cannot change a file
 SPECIFIC_LESSONS = {"resolution", "failure-loop"}
 # Execution.alerts markers that are not alert kinds.
 MARKERS = ("retry:", "fix:", "pointer:")
@@ -428,7 +428,9 @@ class Engine:
             for context in self.store.list("Context", limit=self.policy.integer("engine.max_store_scan")):
                 if forgotten & set(context.experience_ids):
                     context.experience_ids = [i for i in context.experience_ids if i not in forgotten]
+                    context.text = context.injected_text = ""  # it may quote what was learned from the forgotten task
                     self.store.put(context)
+        self.store.erase_deleted()
         return dict(removed)
 
     def preview(self, description: str) -> str:
@@ -738,8 +740,8 @@ class Engine:
     def _known_fix(self, execution: Execution, call: ToolCall) -> str | None:
         """On the first failure with an error this project has resolved before, say what resolved it."""
         signature = call.error_signature
-        if not signature or learning.GENERIC_ERROR.fullmatch(signature):
-            return None
+        if not signature or not FAILED_TEST.match(signature):
+            return None  # any other error can come from anywhere
         marker = "fix:" + hashlib.sha256(signature.encode()).hexdigest()[:12]
         if marker in execution.alerts:
             return None
@@ -868,7 +870,8 @@ class Engine:
             return None
         budget, active = self._budget(execution), learning.active_seconds(execution, calls, now)
         problems = detect.detect(execution, calls, budget, now, active, self.policy,
-                                 known_fix=self._has_known_fix(execution))
+                                 known_fix=self._has_known_fix(execution),
+                                 edits_expected=self._task(execution).task_mode == "build")
         if not problems:
             return None
         verdict = self._verdict(execution, calls, budget, active)

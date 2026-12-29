@@ -104,7 +104,7 @@ def approved_repository(path: Path) -> Path | None:
     """The repository a file is in, if the person enabled it. Never approves one by itself."""
     if str(path).startswith(("//", "\\\\")):
         return None  # looking for a repository on a network path would contact that machine
-    root, boundary = _repo_root(path.parent)
+    root, boundary = _repo_root(path if path.is_dir() else path.parent)
     return root if boundary != "directory" and _key(root) in _read_approvals() else None
 
 

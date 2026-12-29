@@ -117,7 +117,7 @@ def episode(agent: Agent, family: Family, index: int) -> dict:
     test = ("Bash", {"command": f"pytest tests -k {family.name}"})
     edit = ("Edit", {"file_path": family.files[0], "old_string": "a", "new_string": str(index)})
     succeeded = rng.random() < family.success[strategy]
-    failure = f"AssertionError: {family.name} check failed"
+    failure = f"FAILED tests/test_{family.name}.py::test_{family.name} - AssertionError"
 
     def run(name_args, category, success=True, error=None):
         nonlocal tokens

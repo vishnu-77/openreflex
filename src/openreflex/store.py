@@ -107,6 +107,11 @@ class Store:
     def close(self):
         self.db.close()
 
+    def erase_deleted(self) -> None:
+        """Overwrite what deleted rows left behind in the database file and its log, where it stays readable."""
+        self.db.execute("VACUUM")
+        self.db.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+
     @contextmanager
     def transaction(self):
         self.db.execute("BEGIN IMMEDIATE")

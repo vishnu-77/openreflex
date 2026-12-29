@@ -12,7 +12,7 @@ def step(tool, success=True, error=None):
     return (tool[0], tool[1], success, error)
 
 
-FIX_SCRIPT = [step(GREP), step(READ), step(TEST, False, "E   AssertionError: expired token accepted"),
+FIX_SCRIPT = [step(GREP), step(READ), step(TEST, False, "FAILED tests/test_auth.py::test_expired - AssertionError: expired token accepted"),
               step(EDIT), step(TEST)]
 
 

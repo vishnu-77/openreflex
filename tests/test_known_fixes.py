@@ -12,7 +12,7 @@ from openreflex.store import SCHEMA_VERSION, Store
 from .conftest import run_task
 
 PROMPT = "Fix the login bug where expired tokens are accepted"
-ERROR = "E   AssertionError: expired token accepted\n1 failed in 0.2s"
+ERROR = "FAILED tests/test_auth.py::test_expired - AssertionError: expired token accepted\n1 failed in 0.2s"
 
 
 def check(command="python -m pytest tests/test_auth.py -q", error=None):
@@ -36,7 +36,9 @@ def texts(engine):
 
 def test_a_fix_names_the_error_the_file_and_the_proof(engine, clock):
     run_task(engine, clock, "s1", PROMPT, [check(error=ERROR), *edit("src/auth.py"), check()])
-    assert texts(engine) == ['"AssertionError: expired token accepted" (from test) was resolved by an edit in '
+    assert texts(engine) == ['"FAILED tests/test_auth.py::test_expired - AssertionError: expired token accepted" (from test) '
+                             "was resolved by an edit in "
+                            
                              "src/auth.py; the same check then passed."]
 
 
@@ -45,6 +47,7 @@ def test_a_fix_names_the_error_the_file_and_the_proof(engine, clock):
     ("nothing was edited", [check(error=ERROR), check()]),
     ("the edit came first", [*edit("src/auth.py"), check(error=ERROR), check()]),
     ("it never passed", [check(error=ERROR), *edit("src/auth.py")]),
+    ("an error that names no test", [check(error="E   KeyError: 'id'"), *edit("src/auth.py"), check()]),
     ("only a total", [check("ruff check src", error="Found 15 errors."), *edit("src/auth.py"), check("ruff check src")]),
     ("only an exit code", [check(error="Exit code 1"), *edit("src/auth.py"), check()]),
     ("too many files", [check(error=ERROR), *edit("src/auth.py", "src/a.py", "src/b.py", "src/c.py"), check()]),

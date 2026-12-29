@@ -98,7 +98,7 @@ def test_completion_recap_is_compact_and_verified(engine, clock):
     recap = render_recap(snapshot)
     assert recap.startswith("↺ OpenReflex · COMPLETE\nsuccess · test-first · ")
     # What this task taught, from the lesson it just left: the fix and where it was made.
-    assert "learned → \"AssertionError: expired token accepted\"" in recap and "src/auth.py" in recap
+    assert "learned → \"FAILED tests/test_auth.py::test_expired - AssertionError: expired token accepted\"" in recap and "src/auth.py" in recap
     assert "tokens" not in recap
     assert "Path check" not in recap
 

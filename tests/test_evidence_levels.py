@@ -47,7 +47,7 @@ def outcome_of(factory, project, session) -> Outcome:
 
 EDIT = ("Edit", {"file_path": "src/auth.py"}, None)
 TEST_PASSES = ("Bash", {"command": "pytest -q"}, None)
-TEST_FAILS = ("Bash", {"command": "pytest -q"}, "E   AssertionError: expired token accepted")
+TEST_FAILS = ("Bash", {"command": "pytest -q"}, "FAILED tests/test_auth.py::test_expired - AssertionError: expired token accepted")
 
 
 def test_a_check_seen_passing_after_the_last_edit_is_check_passed(project, factory, clock):

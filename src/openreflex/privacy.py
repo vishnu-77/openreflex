@@ -8,8 +8,12 @@ from collections.abc import Iterator
 from pathlib import Path
 
 SECRET = re.compile(
-    r"(?i)(bearer\s+)[\w.\-]+|((?:api[_-]?key|token|password|secret)\s*[=:]\s*)[^\s,;]+|"
-    r"\b(?:sk-|ghp_|github_pat_)[A-Za-z0-9_\-]{8,}|"
+    r"(?i)(bearer\s+|authorization:\s*\w+\s+)[\w.\-+/=]+|"
+    r"((?:api[_-]?key|access[_-]?key(?:[_-]?id)?|token|password|passwd|secret)[\"']?\s*[=:]\s*|"
+    r"--?[\w-]*(?:password|passwd|token|secret|api-?key)\s+)(?:\"[^\"]*\"|'[^']*'|[^\s,;]+)|"
+    r"(://[^\s:/@]+:)[^\s@]+(?=@)|"  # user:password in an address
+    r"\b(?:sk-|gh[opsur]_|github_pat_|glpat-|npm_|xox[a-z]-)[\w\-]{8,}|\bA[KS]IA[0-9A-Z]{16}\b|\bAIza[\w\-]{30,}|"
+    r"\beyJ[\w\-]{10,}\.[\w\-]+\.[\w\-]+|"
     r"-----BEGIN [^-]*PRIVATE KEY-----[\s\S]*?-----END [^-]*PRIVATE KEY-----"
 )
 PATCH_FILE = re.compile(r"^\*\*\* (?:Add|Update|Delete) File: (.+)$", re.MULTILINE)
@@ -27,7 +31,7 @@ CATEGORY_BY_TOOL = {
 SHELL_TOOLS = {"bash", "shell", "local_shell", "exec_command", "run_terminal_cmd", "terminal", "powershell"}
 COMMAND_CATEGORIES = [
     ("test", re.compile(r"\b(pytest|jest|vitest|mocha|rspec|phpunit|unittest|nox|tox|go test|cargo test|"
-                        r"dotnet test|mvn (?:-\S+ )*test|gradlew? test|(?:npm|pnpm|yarn|bun) (?:run )?test|"
+                        r"dotnet test|node (?:--\S+ )*--test|mvn (?:-\S+ )*test|gradlew? test|(?:npm|pnpm|yarn|bun) (?:run )?test|"
                         r"make test|ctest|helm (?:test|unittest)|ct install)\b")),
     ("lint", re.compile(r"\b(ruff|eslint|flake8|pylint|mypy|pyright|clippy|golangci-lint|prettier|biome|"
                         r"stylelint|tsc --noEmit|(?:npm|pnpm|yarn|bun) (?:run )?(?:lint|typecheck)|"
@@ -42,11 +46,18 @@ COMMAND_CATEGORIES = [
 VERIFICATION = {"test", "lint", "build"}
 PROGRESS = VERIFICATION | {"edit"}
 NOISE_LINE = re.compile(r"^(Traceback|File \"|\s*at |[-=~^]{3,}|\s*$)")
-RUN_SUMMARY = re.compile(r"^[=!]{3,} |^(?:(?:Tests?|Test Suites|Test Files):\s*)?\d+ (?:failed|passed|errors?)\b", re.I)
+# A runner's closing lines: that something failed, not what.
+RUN_SUMMARY = re.compile(r"^[=!]{3,} |^(?:(?:Tests?|Test Suites|Test Files):?\s*)?\d+ (?:failed|passed|errors?)\b|"
+                         r"^\[?ELIFECYCLE|Test failed\. See above|^error: test failed|^FAILED \(|^npm (?:ERR!|error)\b", re.I)
+# The line with which a runner names the test that failed.
+FAILED_TEST = re.compile(r"^(?:FAILED \S+::\S|(?:--- )?FAIL: \S|FAIL\s+\S+ > |test \S+ \.\.\. FAILED|not ok \S+ - \S|"
+                         r"[✖✗×●] (?!failing tests|\S+ problems?|Test suite failed))")
+FAILED_COUNT = re.compile(r"\b(\d+) fail(?:ed|ing|ures?)\b|\b(?:fail|failures=)\s?(\d+)\b|\b(?:failures|errors)=(\d+)")
+UNCHANGING = {"read", "search", "web", "plan"}  # calls that cannot change a file
 
 
 def redact(value: str, limit: int = 2000) -> str:
-    return SECRET.sub(lambda m: (m.group(1) or m.group(2) or "") + "[REDACTED]", value)[:limit]
+    return SECRET.sub(lambda m: (m.group(1) or m.group(2) or m.group(3) or "") + "[REDACTED]", value)[:limit]
 
 
 # Arguments that describe or bound a call without changing what it does. Claude's Bash tool gets a fresh
@@ -101,24 +112,42 @@ def _command_category(command: str) -> str:
     return first_lookup or "shell"
 
 
+def shows_exit_code(arguments: object) -> bool:
+    """Whether a shell command's exit code is that of the check it runs, not of a pipe, a later command or `|| true`."""
+    command = arguments.get("command", arguments.get("cmd", "")) if isinstance(arguments, dict) else arguments
+    command = " ".join(map(str, command)) if isinstance(command, list) else str(command or "")
+    bare = re.sub(r"\"[^\"]*\"|'[^']*'", "''", command).strip("; \n")
+    *earlier, last = re.split(r"[;\n]|\|\||(?<![&>])&(?![&>])", bare)
+    return "|" not in last and _command_category(last) in VERIFICATION \
+        and not any(_command_category(part) in VERIFICATION for part in earlier)
+
+
 def error_signature(error: str | None) -> str | None:
-    """A short, low-cardinality error signature: the last meaningful line with volatile tokens masked."""
+    """A short, low-cardinality error signature: the failed test, or the last meaningful line, with volatile tokens masked."""
     if not error:
         return None
+    if len(error) > 8000:  # runners sum up at the end, most other tools fail at the start
+        error = error[:2000] + "\n" + error[-6000:]
     # Strip pytest's "E   " / "F   " gutters and CLI "error: " style prefixes are kept as meaningful text.
-    stripped = (re.sub(r"^[EF]\s{2,}", "", line.strip()) for line in redact(error, 4000).splitlines())
+    stripped = [re.sub(r"^[EF]\s{2,}", "", line.strip()) for line in redact(error, 10_000).splitlines()]
+    tests = [line for line in stripped if FAILED_TEST.match(line)]
     lines = [line for line in stripped if not NOISE_LINE.match(line)]
     # Python/JS put the exception last; most CLIs put it first. Prefer a line that names an error.
     named = [line for line in lines if re.search(r"(?i)error|exception|fail|denied|not found|cannot", line)]
     # A test runner's closing tally ("2 failed in 0.03s") says less than the failing test line above it.
-    named = [line for line in named if not RUN_SUMMARY.match(line)] or named
+    named = tests or [line for line in named if not RUN_SUMMARY.search(line)] or named
     line = (named or lines or [""])[-1 if named else 0]
     if len(line) < 4:
         return None
-    line = re.sub(r"(?:[A-Za-z]:)?[\\/][^\s:'\"]+", "<path>", line)
+    # Relative paths stay: they are stored anyway, and test_get in one file is not test_get in another.
+    line = re.sub(r"(?<![\w.~\-])(?:[A-Za-z]:)?[\\/][^\s:'\"]+", "<path>", line)
     line = re.sub(r"0x[0-9a-fA-F]+|\b\d+(?:\.\d+)?(?:ms|s)?\b", "<n>", line)
-    line = re.sub(r"(['\"]).{1,80}?\1", "<str>", line)
-    return line[:160]
+    line = re.sub(r"(['\"]).{1,80}?\1", "<str>", line)[:160]
+    if tests:  # with others failing too it is another state of the work: five failures, then four, is progress
+        counts = [int(next(filter(None, match))) for match in FAILED_COUNT.findall("\n".join(stripped))]
+        others = max([len(set(tests)), *counts[-1:]]) - 1
+        line += f" (and {others} more)" if others > 0 else ""
+    return line
 
 
 SHELL_WORD = re.compile(r"\"([^\"\n]*)\"|'([^'\n]*)'|([^\s\"'|&;<>()]+)")
@@ -131,8 +160,10 @@ def _native(word: str) -> str:
     return re.sub(r"^/([A-Za-z])(?=/|$)", r"\1:/", word) if os.name == "nt" else word
 
 
-def shell_files(command: str, cwd: Path) -> Iterator[Path]:
-    """Existing files a shell command names as whole words, following any `cd` in it. The command is not kept."""
+def shell_files(command: str, cwd: Path, folders: bool = False) -> Iterator[Path]:
+    """Existing files a shell command names as whole words, following any `cd` in it. The command is not kept.
+
+    With folders, also the ones it changes into."""
     base, moving = cwd, False
     for match in list(SHELL_WORD.finditer(HEREDOC.sub(" ", command[:20_000])))[:300]:
         word = next(group for group in match.groups() if group is not None)
@@ -147,6 +178,8 @@ def shell_files(command: str, cwd: Path) -> Iterator[Path]:
         path = base / _native(word if moving else re.sub(r"(:\d+)+$", "", word))  # a.py:12
         if moving:
             base, moving = path, False
+            if folders:
+                yield path
             continue
         try:
             if path.is_file():
@@ -155,7 +188,7 @@ def shell_files(command: str, cwd: Path) -> Iterator[Path]:
             continue
 
 
-def named_files(arguments: object, base: Path, cwd: Path | None = None) -> Iterator[Path]:
+def named_files(arguments: object, base: Path, cwd: Path | None = None, folders: bool = False) -> Iterator[Path]:
     """Every file a tool call names, inside the project or not; callers keep only what they may."""
     def visit(value: object, depth: int = 0) -> Iterator[Path]:
         if depth > 8:
@@ -168,7 +201,7 @@ def named_files(arguments: object, base: Path, cwd: Path | None = None) -> Itera
                     for match in PATCH_FILE.finditer(item[:200_000]):
                         yield base / match.group(1).strip()
                     if key in {"command", "cmd"}:
-                        yield from shell_files(item, cwd or base)
+                        yield from shell_files(item, cwd or base, folders)
                 elif isinstance(item, (dict, list)):
                     yield from visit(item, depth + 1)
         elif isinstance(value, list):

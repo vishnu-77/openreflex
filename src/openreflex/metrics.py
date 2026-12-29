@@ -232,8 +232,8 @@ def project_metrics(engine: Engine, approval_record: dict | None = None, now: fl
             agreements.append(store.get(execution.recommended_path_id).strategy == best[task.task_class])
 
     alerts = Counter(a for e in executions for a in e.alerts if not a.startswith(MARKERS))
-    alerts["retry_warning"] = sum(1 for e in executions for a in e.alerts if a.startswith("retry:"))
-    alerts["known_fix"] = sum(1 for e in executions for a in e.alerts if a.startswith("fix:"))
+    alerts["retry_warning"] = sum(1 for e in executions for a in e.alerts if a.startswith("retry:") and not e.holdout)
+    alerts["known_fix"] = sum(1 for e in executions for a in e.alerts if a.startswith("fix:") and not e.holdout)
     verdicts = Counter(v.split(":")[0].split("@")[0] for e in executions for v in e.verdicts)
     # After a pivot or stop, did the task still reach a verified success? (observational)
     advised = [x for x in known if any(v.startswith(("pivot", "stop")) for v in x.verdicts)]

@@ -420,6 +420,9 @@ def cmd_forget(args) -> int:
         print(f"This deletes all OpenReflex data for {project} ({directory}). Re-run with --yes to confirm.")
         return 1
     shutil.rmtree(directory, ignore_errors=True)
+    if directory.exists():
+        print(f"Not deleted: another program is using files in {directory}. Close your agent sessions and run this again.")
+        return 1
     print(f"Deleted {directory}.")
     return 0
 

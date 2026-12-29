@@ -12,7 +12,7 @@ from openreflex.store import Store
 from .test_hooks import call
 
 TEST = "python -m pytest tests/test_auth.py -q"
-FAIL = ("Bash", {"command": TEST}, "E   AssertionError: expired token accepted\n1 failed")
+FAIL = ("Bash", {"command": TEST}, "FAILED tests/test_auth.py::test_expired - AssertionError: expired token accepted\n1 failed")
 PASS = ("Bash", {"command": TEST}, None)
 EDIT = ("Edit", {"file_path": "src/auth/session.py"}, None)
 
@@ -73,7 +73,7 @@ def test_the_walkthrough(project, factory, clock):
     done = seen[-1].splitlines()
     assert done[0] == "↺ OpenReflex · COMPLETE"
     assert done[1].startswith("success · test-first · 18 calls")
-    assert done[2] == ('learned → "AssertionError: expired token accepted" (from test) was resolved by an edit in '
+    assert done[2] == ('learned → "FAILED tests/test_auth.py::test_expired - AssertionError: expired token accepted" (from test) was resolved by an edit in '
                        "src/auth/session.py; the same check then passed")
 
 
