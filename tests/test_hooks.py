@@ -138,6 +138,25 @@ def test_response_failure(response, failed):
     assert hooks.response_failure(response)[0] is failed
 
 
+@pytest.mark.parametrize("command, printed, success", [
+    ("pytest -q 2>&1 | tail -3", "FAILED tests/test_a.py::test_x - KeyError: 'id'\n1 failed, 3 passed in 0.42s", False),
+    ("pytest -q 2>&1 | tail -1", "4 passed in 0.40s", True),
+    ("ruff check src | tail -1", "Found 15 errors.", False),
+    ("ruff check --fix src", "Found 3 errors (3 fixed, 0 remaining).", True),
+    ("cargo test | tail -2", "test result: ok. 5 passed; 0 failed; 0 ignored; finished in 0.01s", True),
+    ("cat results.txt", "1 failed, 3 passed in 0.42s", True),  # not a check: only a file about one
+])
+@pytest.mark.parametrize("agent, event, wrap", [
+    ("claude-code", "PostToolUse", lambda text: {"tool_response": {"stdout": text, "stderr": "", "interrupted": False}}),
+    ("codex", "PostToolUse", lambda text: {"tool_response": "Exit code: 0\nOutput:\n" + text}),
+    ("cursor", "postToolUse", lambda text: {"tool_output": json.dumps({"output": text, "exitCode": 0})}),
+])
+def test_a_failed_check_is_seen_behind_a_pipe(agent, event, wrap, command, printed, success):
+    payload = {"session_id": "s", "conversation_id": "s", "tool_name": "Bash", "tool_input": {"command": command}}
+    seen = hooks.normalize(agent, event, {**payload, **wrap(printed)})
+    assert seen.success is success and bool(seen.error) is not success
+
+
 # Payload shapes below were captured from live codex-cli 0.154 sessions: shell results carry no exit code.
 CODEX_FAILED_PYTEST = (
     "FF                                                                       [100%]\r\n"
@@ -160,11 +179,12 @@ def test_codex_shell_failures_are_read_from_output(command, response, success):
     assert event.success is success
 
 
-def test_claude_code_post_tool_use_output_is_not_reinterpreted():
-    event = hooks.normalize("claude-code", "PostToolUse", {"session_id": "s", "tool_name": "Bash",
-                                                           "tool_input": {"command": "python -m pytest -q"},
-                                                           "tool_response": CODEX_FAILED_PYTEST})
-    assert event.success is True, "Claude Code reports failures through PostToolUseFailure"
+def test_claude_code_output_is_reinterpreted_only_for_checks():
+    # Claude Code reports a failed call through PostToolUseFailure; only a check behind a pipe can hide its result.
+    payload = {"session_id": "s", "tool_name": "Bash", "tool_response": {"stdout": CODEX_FAILED_PYTEST, "stderr": ""}}
+    for command, success in (("python run_all.py", True), ("python -m pytest -q | tail", False)):
+        event = hooks.normalize("claude-code", "PostToolUse", {**payload, "tool_input": {"command": command}})
+        assert event.success is success
 
 
 def test_codex_apply_patch_exit_code_zero_is_success():

@@ -2,6 +2,8 @@
 
 import json
 
+import pytest
+
 from openreflex.metrics import project_metrics
 from openreflex.policy import load_policy
 from openreflex.project import approve
@@ -70,6 +72,21 @@ def test_identical_failing_call_is_refused_until_something_changes(engine, clock
     engine.tool_start("claude-code", "s1", "e1", *edit)
     engine.tool_end("claude-code", "s1", "e1", *edit, True)
     assert engine.blocked_retry("claude-code", "s1", *TEST) is None, "an edit since the failure makes a retry fair"
+
+
+@pytest.mark.parametrize("tool, arguments, refused", [
+    ("Bash", {"command": "python fix.py"}, False),  # a script may have changed the files
+    ("mcp__editor__apply", {"path": "src/auth.py"}, False),
+    ("Read", {"file_path": "src/auth.py"}, True),
+    ("Bash", {"command": "grep -rn token src"}, True),
+])
+def test_only_a_call_that_can_change_files_makes_a_retry_fair(engine, clock, tool, arguments, refused):
+    engine.prompt("claude-code", "s1", PROMPT)
+    for i, step in enumerate([TEST, TEST, (tool, arguments)]):
+        clock.advance(10)
+        engine.tool_start("claude-code", "s1", f"t{i}", *step)
+        engine.tool_end("claude-code", "s1", f"t{i}", *step, step is not TEST, "E   AssertionError: expired token accepted")
+    assert bool(engine.blocked_retry("claude-code", "s1", *TEST)) is refused
 
 
 def test_claude_code_pretooluse_denies_the_repeat(project, factory, clock):  # noqa: F811

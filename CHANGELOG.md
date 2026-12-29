@@ -4,6 +4,11 @@ All notable changes to OpenReflex are listed here. Versions follow [Semantic Ver
 
 ## Unreleased
 
+- **Failed checks are no longer recorded as passed.** A test, lint or build piped through `tail` or `grep` exits 0
+  even when it failed; its output is now read as well. On one real history 341 of 361 failing checks had been
+  recorded as passed, so earlier "check passed" evidence can be wrong.
+- The guard that refuses a repeated failing call now lets it through after any call that may have changed a file, not
+  only after a recorded edit.
 - Claude Code: after a compaction, the agent is told which files this session worked with most and how the last check
   went. Only in a repository, and never for held-out tasks.
 - Files named in shell commands are recorded (existing project files only; the command itself is still not kept).

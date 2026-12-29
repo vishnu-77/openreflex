@@ -22,7 +22,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from .engine import Engine, is_substantial
-from .privacy import categorize, named_files
+from .privacy import VERIFICATION, categorize, named_files
 from .project import (approval, approved_repository, log_error, project_resolution, project_root, register_session,
                       should_notify_unapproved)
 
@@ -87,16 +87,16 @@ def response_failure(response: object) -> tuple[bool, str | None]:
 
 OUTPUT_FAILURE = re.compile(
     r"(?im)"
-    r"\b\d+ (failed|errors?)\b.*\bin \d"
+    r"\b[1-9]\d* (failed|errors?)\b.*\bin \d"
     r"|^={3,} (FAILURES|ERRORS) ={3,}"
     r"|^FAILED \((failures|errors)="
-    r"|^Tests?:\s+\d+ failed"
+    r"|^Tests?:\s+[1-9]\d* failed"
     r"|^(--- )?FAIL\b"
     r"|test result: FAILED"
     r"|error(\[E\d+\])?: could not compile|^error\[E\d+\]"
     r"|\berror TS\d+:"
     r"|✖ \d+ problems?"
-    r"|^Found \d+ errors?\b"
+    r"|^Found [1-9]\d* errors?\b(?!.*\b0 remaining)"
     r"|npm ERR!|ERR_PNPM_|Command failed with exit code [1-9]"
     r"|BUILD FAILED|^FAILURE: Build failed"
 )
@@ -113,6 +113,19 @@ def output_failure(category: str, output: str) -> tuple[bool, str | None]:
     if category in {"test", "lint", "build"} and OUTPUT_FAILURE.search(tail):
         return True, tail[-4000:]
     return False, None
+
+
+def call_failure(agent: str, category: str, response: object) -> tuple[bool, str | None]:
+    """Whether a finished call failed. A check is also judged by what it printed: `pytest | tail` exits 0 whatever
+    pytest did, and on real sessions 341 of 361 failing checks were run that way."""
+    failed, error = response_failure(response)
+    text = response if isinstance(response, str) else ""
+    if isinstance(response, dict):
+        text = "\n".join(str(response.get(key) or "") for key in ("stdout", "stderr", "output"))
+    no_exit_code = agent == "codex" and isinstance(response, str) and not EXIT_CODE.search(response[:400])
+    if not failed and (category in VERIFICATION or no_exit_code):
+        return output_failure(category, text)
+    return failed, error
 
 
 def detect_agent(agent: str, payload: dict) -> str:
@@ -155,9 +168,7 @@ def normalize(agent: str, name: str, payload: dict) -> Event:
         elif name == "PostToolUse":
             response = payload.get("tool_response")
             event.output_chars = _size(response)
-            failed, error = response_failure(response)
-            if agent == "codex" and not failed and isinstance(response, str) and not EXIT_CODE.search(response[:400]):
-                failed, error = output_failure(categorize(event.tool, event.arguments), response)
+            failed, error = call_failure(agent, categorize(event.tool, event.arguments), response)
             event.success, event.error = not failed, error
         elif name == "Stop":
             message = _text(payload, "last_assistant_message").strip()
@@ -189,7 +200,7 @@ def normalize(agent: str, name: str, payload: dict) -> Event:
                 parsed = json.loads(output) if isinstance(output, str) else output
             except ValueError:
                 parsed = output
-            failed, error = response_failure(parsed)
+            failed, error = call_failure(agent, categorize(event.tool, event.arguments), parsed)
             event.success, event.error = not failed, error
         return event
 

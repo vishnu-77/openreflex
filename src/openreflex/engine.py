@@ -29,6 +29,7 @@ UNTRACKED = "(task started without a captured prompt)"
 # Harness messages delivered as prompts: a subagent hand-back or a background-task notification
 # returns work to the current task rather than starting a new one.
 # Lessons about a concrete failure seen in this project; the other kinds are generic advice.
+UNCHANGING = {"read", "search", "web", "plan"}  # calls that cannot change a file
 SPECIFIC_LESSONS = {"resolution", "failure-loop"}
 # Execution.alerts markers that are not alert kinds.
 MARKERS = ("retry:", "fix:", "pointer:")
@@ -734,6 +735,10 @@ class Engine:
         if len(failures) < self.policy.integer("detectors.retry_warning_failures") \
                 or any(c.status == "success" for c in same) \
                 or (failures[-1].ended_at or failures[-1].started_at) < execution.last_progress_at:
+            return None
+        # Files are often changed by a script, which is not seen as an edit, so anything but a lookup may have been one.
+        if any(c.started_at > failures[-1].started_at and c.fingerprint != fp and c.category not in UNCHANGING
+               for c in self._calls(execution.id)):
             return None
         marker = "retry:" + fp[:12]
         if marker not in execution.alerts:
