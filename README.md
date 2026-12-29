@@ -19,6 +19,7 @@ Without that memory, a new session can repeat the same investigation, retry the 
 | Fixing a related bug | The file involved in a previous fix and the check that passed. |
 | Investigating a recurring failure | An earlier error match and the step that resolved it. |
 | Planning a familiar kind of change | A project-specific procedure from comparable work. |
+| Carrying on after its context was compacted (Claude Code) | The files this session worked with most, and the last check with its result. |
 
 **For example:** Last time a build failed with a particular error, changing a fixture and running a focused test resolved it. When the same error shows up again, OpenReflex can point to that earlier resolution. The agent still checks whether it applies and runs the test on the current change.
 
@@ -102,9 +103,9 @@ See the [evaluation protocol](docs/evaluation.md) for how results are measured. 
 
 ## Privacy and controls
 
-OpenReflex stores project memory in a local SQLite database. There is no OpenReflex account or hosted service. Memory is off until you enable it for a project.
+OpenReflex stores project memory in a local SQLite database. There is no OpenReflex account or hosted service. Memory is off until you enable it for a project. A session started outside any repository, such as in your home folder, is recorded in the enabled repository whose files it works on.
 
-It retains redacted task descriptions, project-relative paths, tool metadata, outcomes, and short masked error signatures. It does not retain full file contents or full transcripts. It reads project files such as the README, package manifests and CI configuration to learn how the project is checked, and the local Claude Code transcript to extract token counts. An optional local telemetry receiver can estimate Claude Code cost. Relevant hints enter your agent’s context, so your agent provider’s normal data handling still applies.
+It retains redacted task descriptions, project-relative paths (including existing files named in a shell command, but never the command), tool metadata, outcomes, and short masked error signatures. It does not retain full file contents or full transcripts. It reads project files such as the README, package manifests and CI configuration to learn how the project is checked, and the local Claude Code transcript to extract token counts. An optional local telemetry receiver can estimate Claude Code cost. Relevant hints enter your agent’s context, so your agent provider’s normal data handling still applies.
 
 - `openreflex revoke` stops capture for this project.
 - `openreflex forget --yes` deletes this project’s OpenReflex data.

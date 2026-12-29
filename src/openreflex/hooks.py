@@ -19,10 +19,12 @@ import sqlite3
 import time
 import traceback
 from dataclasses import dataclass, field
+from pathlib import Path
 
 from .engine import Engine, is_substantial
-from .privacy import categorize
-from .project import approval, log_error, project_root, should_notify_unapproved
+from .privacy import categorize, named_files
+from .project import (approval, approved_repository, log_error, project_resolution, project_root, register_session,
+                      should_notify_unapproved)
 
 AGENTS = ("claude-code", "codex", "cursor", "opencode")
 
@@ -235,6 +237,38 @@ def render(agent: str, name: str, context: str | None, notice: str | None = None
     return ""
 
 
+def follow_files(agent: str, event: Event, project: Path, engine_factory) -> Path:
+    """Record a session started outside any repository (a home folder) in the enabled repository it works on.
+
+    The first file in one moves the session there; after that only an edit in another does, so a look at a
+    neighbouring repository does not split the task.
+    """
+    start = project_resolution(event.cwd)
+    if not str(start["source"]).endswith("/directory"):
+        return project
+    if str(project) != start["project"] and categorize(event.tool, event.arguments) != "edit":
+        return project
+    base = Path(event.cwd or start["project"])
+    found = next(filter(None, map(approved_repository, named_files(event.arguments, base, base))), None)
+    if found is None or found == project:
+        return project
+    task = None
+    if approval(project):
+        engine = engine_factory(project)
+        try:
+            task = engine.leave(agent, event.session)
+        finally:
+            engine.close()
+    register_session(found, event.session)
+    if task:
+        engine = engine_factory(found)
+        try:
+            engine.prompt(agent, event.session, task, can_inject=False)
+        finally:
+            engine.close()
+    return found
+
+
 def handle(agent: str, name: str, payload: dict, engine_factory=Engine) -> str:
     agent = detect_agent(agent, payload)
     name = name or payload.get("hook_event_name") or payload.get("event") or ""
@@ -243,6 +277,8 @@ def handle(agent: str, name: str, payload: dict, engine_factory=Engine) -> str:
     if event.kind == "ignored" or not event.session or (event.kind in ("tool_start", "tool_end") and not event.tool):
         return render(agent, name, None)
     project = project_root(event.cwd, hook_session=event.session)
+    if event.kind == "tool_start":
+        project = follow_files(agent, event, project, engine_factory)
     if not approval(project):
         notice = None
         if event.kind in ("session_start", "prompt") and should_notify_unapproved(project):
@@ -264,7 +300,8 @@ def handle(agent: str, name: str, payload: dict, engine_factory=Engine) -> str:
         notice = None
         if event.kind == "session_start":
             # /clear starts a new session: hand it the cleared task's summary instead of its full history.
-            context = engine.handoff(agent) if event.source == "clear" else None
+            context = (engine.handoff(agent) if event.source == "clear" else
+                       engine.recovery(agent, event.session) if event.source == "compact" else None)
         elif event.kind == "prompt":
             hint = engine.context_reset_hint(agent, event.session, event.prompt) if agent == "claude-code" else None
             context = engine.prompt(agent, event.session, event.prompt, can_inject=agent != "cursor")
@@ -276,11 +313,11 @@ def handle(agent: str, name: str, payload: dict, engine_factory=Engine) -> str:
                 if reason:
                     return render_deny(reason)
             context = engine.tool_start(agent, event.session, event.tool_id, event.tool, event.arguments,
-                                        deliverable=name in CONTEXT_EVENTS.get(agent, ()))
+                                        deliverable=name in CONTEXT_EVENTS.get(agent, ()), cwd=event.cwd)
         elif event.kind == "tool_end":
             context = engine.tool_end(agent, event.session, event.tool_id, event.tool, event.arguments,
                                       event.success, event.error, event.output_chars,
-                                      deliverable=name in CONTEXT_EVENTS.get(agent, ()))
+                                      deliverable=name in CONTEXT_EVENTS.get(agent, ()), cwd=event.cwd)
             if agent == "claude-code":
                 notice = engine.take_notice(agent, event.session)
         elif event.kind == "compaction":

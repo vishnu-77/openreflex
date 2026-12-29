@@ -5,6 +5,7 @@ project-relative paths, error signatures) - never from prompts' surrounding tran
 """
 
 import hashlib
+import re
 from collections import Counter
 
 from .models import CandidatePath, Execution, Experience, Lesson, Outcome, Status, ToolCall
@@ -128,6 +129,19 @@ def _key(*parts: str) -> str:
     return hashlib.sha1("|".join(parts).encode()).hexdigest()[:16]
 
 
+GENERIC_ERROR = re.compile(r"exit code:? \S+|\w+ failed|no completion observed", re.I)
+
+
+def is_specific(lesson: Lesson) -> bool:
+    """Whether a lesson about an error names a real error and, for a fix, the file it was made in. "Exit code 1"
+    matches every failure, and "a changed search step" tells the agent nothing it can act on."""
+    if lesson.kind not in {"resolution", "failure-loop"}:
+        return True
+    error = re.search(r'"(.*)"', lesson.text)
+    named = error is not None and not GENERIC_ERROR.fullmatch(error[1])
+    return named and (lesson.kind == "failure-loop" or " in " in lesson.text.rpartition(" was resolved by ")[2])
+
+
 def extract_lessons(experience: Experience, calls: list[ToolCall], resolutions: list[tuple[ToolCall, ToolCall]],
                     alerts: list[str]) -> list[Lesson]:
     lessons: list[Lesson] = []
@@ -170,7 +184,7 @@ def extract_lessons(experience: Experience, calls: list[ToolCall], resolutions: 
     if "context_growth" in alerts and experience.output_tokens_estimate > 20000:
         add("context", ("context_growth",),
             "Large tool outputs dominated context; use targeted reads/searches and filtered command output.", 0.45, [])
-    return lessons
+    return [lesson for lesson in lessons if is_specific(lesson)]
 
 
 def resolutions(calls: list[ToolCall]) -> list[tuple[ToolCall, ToolCall]]:

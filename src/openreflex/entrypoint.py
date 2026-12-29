@@ -19,7 +19,7 @@ from typing import Callable, TypeVar
 
 from . import __version__, cli
 from .claude_ui import configure_statusline, remove_orphaned_statusline, remove_project_integration
-from .project import approval, approve, log_error, project_root
+from .project import approval, approve, log_error, project_root, register_session
 from .project_memory import ensure_background_refresh, load_snapshot, read_state, run_worker, update_state
 from .privacy import categorize, file_paths
 from .reflex_index import EVIDENCE_REFRESH_SECONDS, session_facts, sync_counts
@@ -280,7 +280,8 @@ def _activity(project: Path, payload: dict, *, status: str) -> dict:
     tool = str(payload.get("tool_name") or "")
     arguments = payload.get("tool_input") or {}
     category = categorize(tool, arguments)
-    paths = file_paths(arguments, project)
+    cwd = payload.get("cwd")
+    paths = file_paths(arguments, project, Path(cwd) if isinstance(cwd, str) and cwd else None)
     activity = {
         "category": category,
         "label": ACTIVITY_LABELS.get(category, "TOOL"),
@@ -413,7 +414,7 @@ def _hook(argv: list[str]) -> int:
         if agent == "claude-code":
             _best_effort("configure statusline", lambda: configure_statusline(project), "unavailable")
             def _tokens_start():
-                from .usage import configured, ensure_receiver, register_session
+                from .usage import configured, ensure_receiver
                 register_session(project, session)
                 active = ensure_receiver() if configured() else False
                 update_state(project, token_tracking="active" if active else "off")
@@ -460,7 +461,7 @@ def _statusline() -> int:
     if _best_effort("orphaned statusline", remove_orphaned_statusline, False):
         return 0
     hinted = claude_project_from_stdin(raw)
-    project = project_root(hinted)
+    project = project_root(hinted, hook_session=str(_payload(raw).get("session_id") or ""))
     print(statusline(project, force_colour=True))
     return 0
 

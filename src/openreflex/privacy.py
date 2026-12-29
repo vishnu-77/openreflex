@@ -2,7 +2,9 @@
 
 import hashlib
 import json
+import os
 import re
+from collections.abc import Iterator
 from pathlib import Path
 
 SECRET = re.compile(
@@ -119,34 +121,72 @@ def error_signature(error: str | None) -> str | None:
     return line[:160]
 
 
-def file_paths(arguments: object, project: Path) -> list[str]:
-    found: set[str] = set()
-    root = project.resolve()
+SHELL_WORD = re.compile(r"\"([^\"\n]*)\"|'([^'\n]*)'|([^\s\"'|&;<>()]+)")
+HEREDOC = re.compile(r"<<-?\s*(['\"]?)(\w+)\1.*?^\s*\2\s*$", re.MULTILINE | re.DOTALL)
+CHANGE_DIRECTORY = {"cd", "pushd", "set-location"}
 
-    def add(item: str) -> None:
-        # Only project-relative paths are kept; anything outside the project is dropped entirely.
+
+def _native(word: str) -> str:
+    """Git Bash writes D:\\work as /d/work."""
+    return re.sub(r"^/([A-Za-z])(?=/|$)", r"\1:/", word) if os.name == "nt" else word
+
+
+def shell_files(command: str, cwd: Path) -> Iterator[Path]:
+    """Existing files a shell command names as whole words, following any `cd` in it. The command is not kept."""
+    base, moving = cwd, False
+    for match in list(SHELL_WORD.finditer(HEREDOC.sub(" ", command[:20_000])))[:300]:
+        word = next(group for group in match.groups() if group is not None)
+        if word.lower() in CHANGE_DIRECTORY:
+            moving = True
+            continue
+        if word.startswith("-"):
+            word = word.partition("=")[2]  # --config=a.toml
+        # A network path is never looked up: only asking whether it exists would contact that machine.
+        if not word or word.startswith(("//", "\\\\")):
+            continue
+        path = base / _native(word if moving else re.sub(r"(:\d+)+$", "", word))  # a.py:12
+        if moving:
+            base, moving = path, False
+            continue
         try:
-            relative = (project / Path(item)).resolve().relative_to(root)
-        except (ValueError, OSError):
-            return
-        if relative.parts:
-            found.add(redact(relative.as_posix(), 300))
+            if path.is_file():
+                yield path
+        except (OSError, ValueError):
+            continue
 
-    def visit(value: object, depth: int = 0) -> None:
+
+def named_files(arguments: object, base: Path, cwd: Path | None = None) -> Iterator[Path]:
+    """Every file a tool call names, inside the project or not; callers keep only what they may."""
+    def visit(value: object, depth: int = 0) -> Iterator[Path]:
         if depth > 8:
             return
         if isinstance(value, dict):
             for key, item in value.items():
                 if key in {"file_path", "filePath", "path", "filename", "notebook_path"} and isinstance(item, str):
-                    add(item)
+                    yield base / item
                 elif isinstance(item, str) and key in {"input", "patch", "command", "cmd"}:
                     for match in PATCH_FILE.finditer(item[:200_000]):
-                        add(match.group(1).strip())
+                        yield base / match.group(1).strip()
+                    if key in {"command", "cmd"}:
+                        yield from shell_files(item, cwd or base)
                 elif isinstance(item, (dict, list)):
-                    visit(item, depth + 1)
+                    yield from visit(item, depth + 1)
         elif isinstance(value, list):
             for item in value[:100]:
-                visit(item, depth + 1)
+                yield from visit(item, depth + 1)
 
-    visit(arguments)
+    yield from visit(arguments)
+
+
+def file_paths(arguments: object, project: Path, cwd: Path | None = None) -> list[str]:
+    """Project-relative paths a tool call names; anything outside the project is dropped entirely."""
+    found: set[str] = set()
+    root = project.resolve()
+    for path in named_files(arguments, project, cwd):
+        try:
+            relative = path.resolve().relative_to(root)
+        except (ValueError, OSError):
+            continue
+        if relative.parts:
+            found.add(redact(relative.as_posix(), 300))
     return sorted(found)[:100]

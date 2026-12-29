@@ -13,6 +13,7 @@ from .models import (HARNESS_MESSAGE, VERIFIED_LEVELS, CandidatePath, Context, E
                      ProjectReflex, Status, Task, ToolCall, ambient_text, evidence_level_of, is_harness_message, uid)
 from .policy import load_policy
 from .privacy import LOOKUP_CATEGORIES, PROGRESS, VERIFICATION, categorize, error_signature, file_paths, fingerprint, redact
+from .project import is_repository
 from .routing import Budget, Limits, budget_for, candidates, classify, embed, limits_from_env, similarity, task_mode
 from .reflexes import compile_for_experience, families_for_experience, match_reflex, recompile_families
 from .store import Store, database_path
@@ -132,7 +133,7 @@ class Engine:
             return render_recap(visible[-1], previous)
 
     def tool_start(self, agent: str, session: str, tool_id: str | None, name: str, arguments: object,
-                   deliverable: bool = True) -> str | None:
+                   deliverable: bool = True, cwd: str | None = None) -> str | None:
         now = self.clock()
         with self.store.transaction():
             execution = self._execution_for(agent, session, now)
@@ -141,7 +142,7 @@ class Engine:
                 return None
             call = ToolCall(execution_id=execution.id, external_id=tool_id or f"fp:{fp[:16]}:{now:.3f}", name=name[:100],
                             category=categorize(name, arguments), fingerprint=fp,
-                            files=file_paths(arguments, self.project), started_at=now)
+                            files=file_paths(arguments, self.project, Path(cwd) if cwd else None), started_at=now)
             self.store.put(call)
             self.store.link(execution.id, "used", call.id)
             return self._deliver(execution, self._retry_warning(execution, call.name, fp, exclude=call.id), deliverable)
@@ -159,7 +160,7 @@ class Engine:
 
     def tool_end(self, agent: str, session: str, tool_id: str | None, name: str, arguments: object,
                  success: bool, error: str | None = None, output_chars: int = 0,
-                 deliverable: bool = True) -> str | None:
+                 deliverable: bool = True, cwd: str | None = None) -> str | None:
         now = self.clock()
         with self.store.transaction():
             execution = self._execution_for(agent, session, now)
@@ -168,7 +169,7 @@ class Engine:
             if call is None:
                 call = ToolCall(execution_id=execution.id, external_id=tool_id or f"fp:{fp[:16]}:{now:.3f}",
                                 name=name[:100], category=categorize(name, arguments), fingerprint=fp,
-                                files=file_paths(arguments, self.project), started_at=now)
+                                files=file_paths(arguments, self.project, Path(cwd) if cwd else None), started_at=now)
             elif call.status != "running":
                 return None
             divisor = self.policy.number("context.chars_per_token")
@@ -244,6 +245,54 @@ class Engine:
             self.store.increment_meta_int("reset_hints")
         return (f"↺ OpenReflex · CONTEXT\n~{carried // 1000}k tokens of earlier work are re-read on every call. "
                 "If this is a new task, run /clear first; OpenReflex hands the new session a short summary.")
+
+    def leave(self, agent: str, session: str) -> str | None:
+        """Close this session's task because its work is in another project; returns the task to continue there."""
+        with self.store.transaction():
+            execution = self.store.active(agent, session)
+            if execution is None:
+                return None
+            description = self._task(execution).description
+            self._finalize(execution)
+            worked = bool(self._calls(execution.id))
+        if not worked and self.store.exists("exp-" + execution.id):
+            self.forget_experience("exp-" + execution.id)  # nothing of the task happened here
+        return None if description == UNTRACKED else description
+
+    def recovery(self, agent: str, session: str, limit: int = 8) -> str | None:
+        """After a compaction: the files this session worked with and its last check, from the record of its calls.
+
+        Most-touched files over the whole session: on 66 real compactions 56% of them were used again soon after,
+        against 49% for the most recent files and 36% for edited files first. Outside a repository (a home folder)
+        it was 17%, mostly temporary files, so nothing is said there.
+        """
+        if not is_repository(self.project):
+            return None
+        with self.store.transaction():
+            execution = self.store.latest(agent, session)
+            if execution is None or execution.holdout:
+                return None
+            calls = sorted((call for run in self.store.find("Execution", session_id=session) if run.agent == agent
+                            for call in self._calls(run.id)), key=lambda call: call.started_at)
+            touched: Counter[str] = Counter()
+            for call in reversed(calls):  # equal counts keep this order: most recent first
+                touched.update(call.files)
+            files = [path for path, _ in touched.most_common() if self._exists(path)][:limit]
+            if not files:
+                return None
+            note = f"[OpenReflex] Context was compacted. Files this session worked with most: {', '.join(files)}."
+            check = next((c for c in reversed(calls) if c.category in VERIFICATION and c.status != "running"), None)
+            if check is not None:
+                note += f" Last {check.category}: " + ("passed" if check.status == "success" else "failed")
+                if check.status == "failure" and not learning.GENERIC_ERROR.fullmatch(check.error_signature or "failed"):
+                    note += f" ({check.error_signature})"
+                if any(c.category == "edit" and c.status == "success" and c.started_at > check.started_at for c in calls):
+                    note += ", before the latest edit"
+                note += "."
+            execution.context_tokens = (execution.context_tokens or 0) + round(
+                len(note) / self.policy.number("context.chars_per_token"))
+            self.store.put(execution)
+            return note
 
     def handoff(self, agent: str) -> str | None:
         """After /clear: a short summary of the task just cleared away, from OpenReflex's own record of it."""
@@ -496,7 +545,8 @@ class Engine:
         grouped: dict[str, list[Lesson]] = {}
         for experience in experiences:
             for lesson in self.store.list("Lesson", "experience_id", experience.id):
-                grouped.setdefault(lesson.key, []).append(lesson)
+                if learning.is_specific(lesson):  # older histories hold lessons that are not
+                    grouped.setdefault(lesson.key, []).append(lesson)
         ranked = []
         for items in grouped.values():
             combined = 1 - math.prod(1 - lesson.confidence for lesson in items)
@@ -703,7 +753,7 @@ class Engine:
             return None
         known = next((item for item in self.store.list("Lesson", "kind", "resolution",
                                                        limit=self.policy.integer("engine.max_store_scan"))
-                      if f"\"{signature}\"" in item.text), None)
+                      if f"\"{signature}\"" in item.text and learning.is_specific(item)), None)
         if known is None:
             return None
         execution.alerts.append(marker)

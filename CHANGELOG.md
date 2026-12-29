@@ -4,6 +4,11 @@ All notable changes to OpenReflex are listed here. Versions follow [Semantic Ver
 
 ## Unreleased
 
+- Claude Code: after a compaction, the agent is told which files this session worked with most and how the last check
+  went. Only in a repository, and never for held-out tasks.
+- Files named in shell commands are recorded (existing project files only; the command itself is still not kept).
+- A session started outside any repository is recorded in the enabled repository it works on, not in the start folder.
+- "Known fix" hints no longer repeat errors that say only "Exit code 1", or fixes that name no file.
 - Removed the Project Map (tracked files, symbols, dependencies, co-change links) and the per-file support counters.
   No hint has used them since 0.10.0; only the status screens counted them. The pane, dashboard and `openreflex memory`
   no longer show these rows, and an older project-memory file is rebuilt without them.
