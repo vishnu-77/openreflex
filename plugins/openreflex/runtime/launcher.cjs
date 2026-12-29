@@ -48,6 +48,7 @@ const runtimePython = process.platform === "win32"
 const runtimeExecutable = process.platform === "win32"
   ? path.join(runtimeDir, "Scripts", "openreflex.exe")
   : path.join(runtimeDir, "bin", "openreflex");
+const readyPath = path.join(runtimeDir, ".ready");
 const lockPath = path.join(runtimeBase, expectedVersion ? ".v" + expectedVersion + ".lock" : ".bootstrap.lock");
 const logPath = path.join(openreflexHome, "logs", "bootstrap.log");
 
@@ -150,14 +151,23 @@ function bootstrapAllowed() {
   return args[0] === "hook" && args[2] === "SessionStart";
 }
 
+// Asking Python for its version starts it a second time, so it is asked once and the answer is kept.
+function runtimeReady() {
+  if (!fs.existsSync(runtimePython) || !fs.existsSync(runtimeExecutable)) return false;
+  if (fs.existsSync(readyPath)) return true;
+  if (versionFrom(runtimePython) !== expectedVersion) return false;
+  try { fs.writeFileSync(readyPath, expectedVersion); } catch (_) {}
+  return true;
+}
+
 function ensureRuntime() {
   if (!expectedVersion) throw new Error("plugin manifest version is unavailable");
-  if (versionFrom(runtimePython) === expectedVersion && fs.existsSync(runtimeExecutable)) return runtimePython;
+  if (runtimeReady()) return runtimePython;
   if (!bootstrapAllowed()) return null;
 
   if (!acquireLock()) throw new Error("timed out waiting for another OpenReflex runtime bootstrap");
   try {
-    if (versionFrom(runtimePython) === expectedVersion && fs.existsSync(runtimeExecutable)) return runtimePython;
+    if (runtimeReady()) return runtimePython;
 
     const basePython = findBasePython();
     if (!basePython) {
@@ -187,11 +197,8 @@ function ensureRuntime() {
       throw new Error("could not install " + spec + ": " + String(result.stderr || "").trim());
     }
 
-    const installed = versionFrom(runtimePython);
-    if (installed !== expectedVersion) {
-      throw new Error("managed runtime reports " + (installed || "unknown") + ", expected " + expectedVersion);
-    }
-    appendLog("managed runtime ready " + installed);
+    if (!runtimeReady()) throw new Error("managed runtime is not version " + expectedVersion);
+    appendLog("managed runtime ready " + expectedVersion);
     return runtimePython;
   } finally {
     releaseLock();
@@ -242,6 +249,11 @@ function main() {
     input,
     env,
   });
+
+  // A runtime that stopped working (its Python was removed) is checked again, and rebuilt at the next session start.
+  if (result.status !== 0) {
+    try { fs.rmSync(readyPath, { force: true }); } catch (_) {}
+  }
 
   if (result.stdout) process.stdout.write(result.stdout);
   if (result.stderr) process.stderr.write(result.stderr);
