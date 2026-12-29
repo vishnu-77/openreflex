@@ -147,6 +147,7 @@ def test_response_failure(response, failed):
     ("pnpm test 2>&1 | tail -5", "[ELIFECYCLE] Test failed. See above for more details.", False),
     ("pytest missing.py | tail -2", "no tests ran in 0.01s", False),
     ("npm test 2>&1 | tail -4", "ℹ pass 0\nℹ fail 1\nℹ cancelled 0", False),
+    ("npm test 2>&1 | grep -E '(pass|fail)'", "pass 1\nfail 0", True),
     ("pytest -q > out.txt 2>&1; echo \"exit=$?\"", "exit=1", False),
     ("ruff check src --output-format=concise | head -1", "src/a.py:1:8: F401 [*] `os` imported but unused", False),
     ("npx vitest run | tail -4", " Test Files  1 failed | 2 passed (3)\n      Tests  1 failed | 9 passed (10)", False),

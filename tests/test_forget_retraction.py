@@ -77,5 +77,6 @@ def test_nothing_of_a_forgotten_task_stays_readable_on_disk(project, clock):
     engine = Engine(project, clock=clock)
     try:  # the later task was shown the first one's fix
         assert engine.store.list("Context") and not [c for c in engine.store.list("Context") if c.text or c.injected_text]
+        assert not [d for e in engine.store.list("Execution") for d in e.decision_history if d.get("note")]
     finally:
         engine.close()

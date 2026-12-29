@@ -20,6 +20,7 @@ from .mcp_contracts import (
     SearchExperienceResult,
 )
 from .project import approval, approve, project_root
+from .project_memory import update_state
 from .routing import Limits
 
 INSTRUCTIONS = """OpenReflex runs ambiently through lifecycle hooks. Normal coding-agent work does not require
@@ -397,6 +398,7 @@ def build_server(project: Path) -> FastMCP:
             return "Not forgotten: pass confirm=true only after the user explicitly asked to forget this task."
         def operation(e: Engine):
             removed = e.forget_experience(experience_id)
+            update_state(project, flow=[])  # the pane's recent recaps may quote it
             detail = ", ".join(f"{count} {kind}" for kind, count in sorted(removed.items()))
             return f"Forgotten: {detail} removed from this project's memory."
         return run(operation)

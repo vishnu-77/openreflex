@@ -7,6 +7,19 @@ All notable changes to OpenReflex are listed here. Versions follow [Semantic Ver
 - **Failed checks are no longer recorded as passed.** A test, lint or build piped through `tail` or `grep` exits 0
   even when it failed; its output is now read as well. On one real history 341 of 361 failing checks had been
   recorded as passed, so earlier "check passed" evidence can be wrong.
+- A check counts as passed or failed only when its result was seen. The exit code is used when it is the check's own;
+  behind a pipe, `|| true` or a later command, the check's own summary decides, now also for npm, pnpm, vitest, mocha and
+  `node --test`. A check that was only started in the background, or whose output says nothing, counts as neither.
+- A known fix needs an error that names the failing test, and is not kept when a script ran in between that may have
+  made the fix. An exception such as `KeyError` alone could come from anywhere and led to the wrong file.
+- `openreflex install claude-code` no longer removes the hooks it has just written.
+- More secrets are masked before anything is stored: passwords in addresses, `--password X`, `Authorization` headers,
+  AWS, Slack, GitLab, npm and Google keys, and web tokens.
+- Forgetting a task also clears later tasks' texts that may quote it and overwrites the deleted rows on disk.
+  `openreflex forget --yes` says so when files are in use and could not be deleted.
+- Fewer false alarms: fewer failing tests after each edit is progress, not a loop; a repeated check after an edit is not
+  a repeat; a task that only asks for reading does not "stall"; after a message from the user a retry is allowed again.
+- A session started outside a repository is recorded once a command changes into an enabled one (`cd app && pytest`).
 - **Removed Reflexes**, with the `get_project_reflexes` MCP tool and `openreflex reflexes`. Their steps had not been shown
   to the agent since 0.11.0, and of 275 stored on one real history only 2 named a file. Opening a project's database
   deletes its stored Reflexes, and versions before this one can no longer read that database.

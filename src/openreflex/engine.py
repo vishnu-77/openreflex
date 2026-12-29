@@ -429,6 +429,10 @@ class Engine:
                 if forgotten & set(context.experience_ids):
                     context.experience_ids = [i for i in context.experience_ids if i not in forgotten]
                     context.text = context.injected_text = ""  # it may quote what was learned from the forgotten task
+                    for execution in self.store.list("Execution", "task_id", context.task_id):  # so may its recaps
+                        execution.decision_history = [{**item, "note": ""} for item in execution.decision_history]
+                        execution.pending_alert = None
+                        self.store.put(execution)
                     self.store.put(context)
         self.store.erase_deleted()
         return dict(removed)

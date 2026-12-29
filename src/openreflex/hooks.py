@@ -92,7 +92,7 @@ CHECK_FAILED = re.compile(
     r"|^FAILED \((?:failures|errors)="
     r"|^\s*(?:Tests?|Test Files|Test Suites):?\s+[1-9]\d* failed|^\s*[1-9]\d* failing\b"
     r"|^\S* ?fail [1-9]\d*\s*$"  # node --test
-    r"|^(?:--- )?FAIL\b"
+    r"|^(?:--- )?(?-i:FAIL)\b"
     r"|test result: FAILED"
     r"|error(?:\[E\d+\])?: could not compile|^error\[E\d+\]"
     r"|\berror TS\d+:"
