@@ -100,7 +100,7 @@ CHECK_FAILED = re.compile(
     r"|^\S+?:\d+:\d+: (?:[A-Z]{1,4}\d{2,4}|error)\b"  # one lint finding per line
     r"|^Found [1-9]\d* errors?\b(?!.*\b0 remaining)"
     r"|npm ERR!|^npm error|ELIFECYCLE|Test failed\. See above|ERR_PNPM_|Command failed with exit code [1-9]"
-    r"|^exit(?: ?code)?\s*[=:]\s*[1-9]\d*\s*$"
+    r"|^exit(?: ?code)?\s*[=:]?\s*[1-9]\d*\s*$"
     r"|BUILD FAILED|^FAILURE: Build failed"
 )
 CHECK_PASSED = re.compile(
@@ -110,7 +110,7 @@ CHECK_PASSED = re.compile(
     r"|test result: ok|^ok\s+\S+\s+[\d.(]"
     r"|All checks passed|\b0 remaining\b|^Success: no issues|already formatted|^\d+ files? left unchanged|\b0 errors\b"
     r"|\bbuilt in \d|Compiled successfully|BUILD SUCCESS|^\s*Finished .* in \d|Build succeeded"
-    r"|^exit(?: ?code)?\s*[=:]\s*0\s*$"
+    r"|^exit(?: ?code)?\s*[=:]?\s*0\s*$"
 )
 SHELL_FAILURE = re.compile(
     r"(?i)is not recognized as (the name of a cmdlet|an internal or external command)"
@@ -190,7 +190,7 @@ def normalize(agent: str, name: str, payload: dict) -> Event:
             event.error = "interrupted by user" if interrupted else _message(payload.get("error"), "tool failed")
             event.output_chars = _size(payload.get("error"))
             if not interrupted and categorize(event.tool, event.arguments) in VERIFICATION \
-                    and not shows_exit_code(event.arguments) and printed_result(event.error)[0]:
+                    and not shows_exit_code(event.arguments) and printed_result(EXIT_CODE.sub("", event.error, count=1))[0]:
                 event.success, event.error = True, None  # the check passed; something else in the command failed
         elif name == "PostToolUse":
             response = payload.get("tool_response")

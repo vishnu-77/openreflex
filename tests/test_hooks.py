@@ -149,6 +149,7 @@ def test_response_failure(response, failed):
     ("npm test 2>&1 | tail -4", "ℹ pass 0\nℹ fail 1\nℹ cancelled 0", False),
     ("npm test 2>&1 | grep -E '(pass|fail)'", "pass 1\nfail 0", True),
     ("pytest -q > out.txt 2>&1; echo \"exit=$?\"", "exit=1", False),
+    ("pytest -q > out.txt 2>&1; echo \"exit $?\"", "exit 0", True),
     ("ruff check src --output-format=concise | head -1", "src/a.py:1:8: F401 [*] `os` imported but unused", False),
     ("npx vitest run | tail -4", " Test Files  1 failed | 2 passed (3)\n      Tests  1 failed | 9 passed (10)", False),
     ("pytest -q | tail -1; pytest -q tests/b.py | tail -1", "1 passed in 0.1s\n1 failed in 0.2s", False),
