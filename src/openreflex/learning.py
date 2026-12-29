@@ -131,9 +131,11 @@ def _key(*parts: str) -> str:
 
 # Says that something failed, not what: exit codes, fallbacks and a runner's closing totals.
 GENERIC_ERROR = re.compile(r"exit code:? \S+|\w+ failed|no completion observed|"
-                           r"(?:Found )?<n> (?:errors?|failed|passed|problems?)\b.*|[=!-]{2,} .* [=!-]{2,}", re.I)
+                           r"(?:Found )?<n> (?:errors?|failed|passed|problems?)\b.*|[=!-]{2,} .* [=!-]{2,}|"
+                           r"\[?ELIFECYCLE.*|.*Test failed\. See above.*|error: test failed.*|FAILED \(.*|npm (?:ERR!|error).*|"
+                           r"AssertionError \[ERR_ASSERTION\]: Expected .*", re.I)
 MAX_FIX_FILES = 3
-MAY_CHANGE_FILES = {"shell", "mcp", "other"}  # calls whose edits are not seen
+MAY_CHANGE_FILES = {"shell", "mcp", "other", "delegate"}  # calls whose edits are not seen
 
 
 def is_specific(lesson: Lesson) -> bool:

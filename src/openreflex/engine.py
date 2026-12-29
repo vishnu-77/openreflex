@@ -66,6 +66,9 @@ class Engine:
         with self.store.transaction():
             current = self.store.latest(agent, session)
             if current is not None and not is_substantial(prompt):
+                if not is_harness_message(prompt):  # the user may have changed something, so a retry is fair again
+                    current.last_progress_at = now
+                    self.store.put(current)
                 self._reopen(current)
                 return None
             if current is not None and current.waiting_for_future_work:
@@ -152,7 +155,7 @@ class Engine:
             return reason
 
     def tool_end(self, agent: str, session: str, tool_id: str | None, name: str, arguments: object,
-                 success: bool, error: str | None = None, output_chars: int = 0,
+                 success: bool | None, error: str | None = None, output_chars: int = 0,
                  deliverable: bool = True, cwd: str | None = None) -> str | None:
         now = self.clock()
         with self.store.transaction():
@@ -165,6 +168,8 @@ class Engine:
                                 files=file_paths(arguments, self.project, Path(cwd) if cwd else None), started_at=now)
             elif call.status != "running":
                 return None
+            if success is None:  # a check whose result was not seen counts as a plain command, not as a pass
+                call.category, success = "shell", True
             divisor = self.policy.number("context.chars_per_token")
             tokens = max(0, round(int(output_chars) / divisor))
             call.ended_at, call.status = now, "success" if success else "failure"

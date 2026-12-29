@@ -144,6 +144,8 @@ def test_response_failure(response, failed):
     ("ruff check src | tail -1", "Found 15 errors.", False),
     ("ruff check --fix src", "Found 3 errors (3 fixed, 0 remaining).", True),
     ("cargo test | tail -2", "test result: ok. 5 passed; 0 failed; 0 ignored; finished in 0.01s", True),
+    ("pnpm test 2>&1 | tail -5", "[ELIFECYCLE] Test failed. See above for more details.", False),
+    ("pytest missing.py | tail -2", "no tests ran in 0.01s", False),
     ("cat results.txt", "1 failed, 3 passed in 0.42s", True),  # not a check: only a file about one
 ])
 @pytest.mark.parametrize("agent, event, wrap", [
@@ -295,3 +297,13 @@ def test_claude_hooks_reuse_runner_project_area_across_implementation_plan_and_f
     assert not context.injected
     assert "inspect-first" not in context.text
     assert "test-first" not in context.text
+
+
+def test_a_check_started_in_the_background_is_not_a_pass(project, factory):
+    approve(project)
+    payload = {"session_id": "s", "cwd": str(project), "tool_name": "Bash", "tool_use_id": "b1",
+               "tool_input": {"command": "pytest -q", "run_in_background": True}}
+    call("claude-code", "PreToolUse", payload, factory)
+    call("claude-code", "PostToolUse", {**payload, "tool_response": {"stdout": "", "stderr": "", "backgroundTaskId": "x"}},
+         factory)
+    assert [c.category for c in factory(project).store.list("ToolCall")] == ["shell"]

@@ -139,3 +139,15 @@ def test_clear_hands_the_new_session_a_short_summary(project, factory, clock):  
     startup = call("claude-code", "SessionStart", {"session_id": "other", "cwd": str(project), "source": "startup"},
                    factory)
     assert startup == "", "only /clear gets a handoff"
+
+
+def test_a_retry_is_fair_after_the_user_speaks(engine, clock):
+    engine.prompt("claude-code", "s1", PROMPT)
+    for i in range(2):
+        clock.advance(10)
+        engine.tool_start("claude-code", "s1", f"t{i}", *TEST)
+        engine.tool_end("claude-code", "s1", f"t{i}", *TEST, False, "E   AssertionError: expired token accepted")
+    clock.advance(10)
+    assert engine.blocked_retry("claude-code", "s1", *TEST)
+    engine.prompt("claude-code", "s1", "fixed it, try again")
+    assert engine.blocked_retry("claude-code", "s1", *TEST) is None

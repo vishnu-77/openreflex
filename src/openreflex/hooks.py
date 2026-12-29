@@ -97,7 +97,8 @@ OUTPUT_FAILURE = re.compile(
     r"|\berror TS\d+:"
     r"|✖ \d+ problems?"
     r"|^Found [1-9]\d* errors?\b(?!.*\b0 remaining)"
-    r"|npm ERR!|ERR_PNPM_|Command failed with exit code [1-9]"
+    r"|npm ERR!|^npm error|ELIFECYCLE|Test failed\. See above|^(?:ℹ|#) fail [1-9]|^no tests ran in "
+    r"|ERR_PNPM_|Command failed with exit code [1-9]"
     r"|BUILD FAILED|^FAILURE: Build failed"
 )
 SHELL_FAILURE = re.compile(
@@ -168,8 +169,11 @@ def normalize(agent: str, name: str, payload: dict) -> Event:
         elif name == "PostToolUse":
             response = payload.get("tool_response")
             event.output_chars = _size(response)
-            failed, error = call_failure(agent, categorize(event.tool, event.arguments), response)
+            category = categorize(event.tool, event.arguments)
+            failed, error = call_failure(agent, category, response)
             event.success, event.error = not failed, error
+            if category in VERIFICATION and isinstance(response, dict) and response.get("backgroundTaskId"):
+                event.success = None  # only started: its result is not known yet
         elif name == "Stop":
             message = _text(payload, "last_assistant_message").strip()
             event.assistant_response_chars = len(message)
