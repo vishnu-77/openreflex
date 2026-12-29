@@ -157,11 +157,6 @@ def families_for_experience(experience: Experience) -> tuple[str, ...]:
     return tuple(families)
 
 
-def _family(experience: Experience) -> str:
-    """Compatibility helper: return the primary scope while compilation reinforces all scopes."""
-    return families_for_experience(experience)[0]
-
-
 def _name(family: str, experience: Experience) -> str:
     if family == PROJECT_ROOT_FAMILY:
         return "Project Reflex"
@@ -741,6 +736,3 @@ def match_reflex(store: Store, description: str, task_mode: str, task_class: str
         ),
         default=None,
     )
-
-def visible_reflexes(store: Store) -> list[ProjectReflex]:
-    return store.list_reflexes(states=_VISIBLE_STATES, limit=500)

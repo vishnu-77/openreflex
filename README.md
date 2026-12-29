@@ -104,7 +104,7 @@ See the [evaluation protocol](docs/evaluation.md) for how results are measured. 
 
 OpenReflex stores project memory in a local SQLite database. There is no OpenReflex account or hosted service. Memory is off until you enable it for a project.
 
-It retains redacted task descriptions, project-relative paths, tool metadata, outcomes, and short masked error signatures. It does not retain full file contents or full transcripts. It can read source files to build a project map and read the local Claude Code transcript to extract token counts. An optional local telemetry receiver can estimate Claude Code cost. Relevant hints enter your agent’s context, so your agent provider’s normal data handling still applies.
+It retains redacted task descriptions, project-relative paths, tool metadata, outcomes, and short masked error signatures. It does not retain full file contents or full transcripts. It reads project files such as the README, package manifests and CI configuration to learn how the project is checked, and the local Claude Code transcript to extract token counts. An optional local telemetry receiver can estimate Claude Code cost. Relevant hints enter your agent’s context, so your agent provider’s normal data handling still applies.
 
 - `openreflex revoke` stops capture for this project.
 - `openreflex forget --yes` deletes this project’s OpenReflex data.

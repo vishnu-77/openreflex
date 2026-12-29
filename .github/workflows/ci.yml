@@ -89,13 +89,10 @@ jobs:
           python-version: "3.12"
       - run: python -m pip install -e .
       - run: openreflex benchmark --episodes 150 --seeds 3 --out benchmark-results.json
-      - run: python scripts/benchmark_cold_start.py --out cold-start-results.json
       - uses: actions/upload-artifact@v4
         with:
           name: benchmark-results
-          path: |
-            benchmark-results.json
-            cold-start-results.json
+          path: benchmark-results.json
 
   nexus-eval:
     # Measures how well Nexus-MCP code search finds the right file in this repo, against Grep and Read.

@@ -6,7 +6,6 @@ from openreflex.project_memory import (
     _acquire_state_lock,
     _release_state_lock,
     build_snapshot,
-    context_for_task,
     load_snapshot,
     state_lock_path,
 )
@@ -37,7 +36,6 @@ def test_primer_builds_provenance_aware_helm_memory_without_raw_content(project)
     assert {"helm lint", "helm template", "kubeconform"} <= commands
     assert all(item["source"] and item["source_hash"] for item in snapshot["commands"])
     assert secret not in json.dumps(snapshot)
-    assert not any("content" in item for item in snapshot["indexed_files"])
 
 
 def test_removed_project_fact_becomes_stale_instead_of_remaining_active(project):
@@ -51,20 +49,6 @@ def test_removed_project_fact_becomes_stale_instead_of_remaining_active(project)
 
     assert stale
     assert all(fact["confidence"] < 0.95 for fact in stale)
-
-
-def test_task_context_is_compact_and_explicitly_structural(project):
-    _helm_project(project)
-    build_snapshot(project)
-
-    context = context_for_task(project, "Fix imagePullSecrets rendering in the deployment template")
-
-    assert context is not None
-    assert "Helm / Kubernetes" in context
-    assert "deployment.yaml" in context
-    assert "helm lint" in context
-    assert "repository structure/config only" in context
-    assert "worked previously" not in context
 
 
 def test_snapshot_round_trip_uses_project_local_memory_directory(project):

@@ -20,10 +20,9 @@ from typing import Callable, TypeVar
 from . import __version__, cli
 from .claude_ui import configure_statusline, remove_orphaned_statusline, remove_project_integration
 from .project import approval, approve, log_error, project_root
-from .project_map import enrich_snapshot
 from .project_memory import ensure_background_refresh, load_snapshot, read_state, run_worker, update_state
 from .privacy import categorize, file_paths
-from .reflex_index import refresh_evidence, reinforce_latest_execution, session_facts, sync_counts
+from .reflex_index import EVIDENCE_REFRESH_SECONDS, session_facts, sync_counts
 from .tui import claude_project_from_stdin, dashboard, statusline
 
 PROMPT_EVENTS = {"UserPromptSubmit"}
@@ -372,7 +371,7 @@ def _stop_state(project: Path, agent: str, session: str, output: str, payload: d
     match = re.search(r"(?:COMPLETE|FAILED|UNVERIFIED|FINISHED)\s*\n\s*([^\s·]+)", notice)
     if match:
         outcome = match.group(1)
-    reinforce_latest_execution(project, agent, session)
+    sync_counts(project, EVIDENCE_REFRESH_SECONDS)
     task["active"] = False
     update_state(project, "remember", outcome=outcome, execution={}, task=task, activity={})
 
@@ -447,7 +446,6 @@ def _hook(argv: list[str]) -> int:
                                              agent=agent, session=session), None)
     elif enabled and event in STOP_EVENTS:
         _best_effort("reinforce outcome", lambda: _stop_state(project, agent, session, output, payload), None)
-        _best_effort("refresh evidence", lambda: refresh_evidence(project), False)
 
     output = _best_effort("move notice to pane", lambda: notice_to_pane(project, output, enabled), output)
     if output:
@@ -617,7 +615,6 @@ def _refresh_memory(project: Path, rebuild: bool = False) -> dict:
         from .project_memory import snapshot_path
         snapshot_path(project).unlink(missing_ok=True)
     result = run_worker(project)
-    _best_effort("project map", lambda: enrich_snapshot(project), {})
     sync_counts(project)
     return result
 
@@ -631,7 +628,6 @@ def _memory(argv: list[str]) -> int:
         return 0
     sync_counts(project)
     snapshot, state = load_snapshot(project), read_state(project)
-    project_map = snapshot.get("project_map") or {}
     print("OPENREFLEX / MEMORY")
     print(f"  project     {project}")
     print(f"  state       {state.get('memory', 'cold')}")
@@ -639,9 +635,6 @@ def _memory(argv: list[str]) -> int:
     print(f"  generation  {snapshot.get('generation', 0)}")
     print(f"  facts       {sum(f.get('state') == 'active' for f in snapshot.get('facts', []))} active / "
           f"{sum(f.get('state') == 'stale' for f in snapshot.get('facts', []))} stale")
-    print(f"  files       {len(snapshot.get('indexed_files', []))} indexed / {project_map.get('tracked_files', 0)} tracked")
-    print(f"  deps        {len(project_map.get('dependencies', []))}")
-    print(f"  relations   {len(project_map.get('relationships', []))}")
     print(f"  experiences {state.get('experiences', 0)}")
     print(f"  outcomes    {state.get('known_outcomes', 0)} known / {state.get('verified', 0)} verified")
     print(f"  lessons     {state.get('lessons', 0)}")
@@ -768,7 +761,6 @@ def main(argv: list[str] | None = None) -> int:
     if argv[0] == "primer-worker":
         project = project_root(_project_arg(argv))
         run_worker(project)
-        _best_effort("project map", lambda: enrich_snapshot(project), {})
         return 0
     if argv[0] == "statusline":
         return _statusline()

@@ -10,8 +10,8 @@ import pytest
 from openreflex.engine import Engine
 from openreflex.metrics import MIN_HOLDOUT_SIDE, _typical_change, evidence
 from openreflex.project import approve
-from openreflex.project_memory import read_state
-from openreflex.reflex_index import EVIDENCE_REFRESH_SECONDS, refresh_evidence, sync_counts
+from openreflex.project_memory import read_state, update_state
+from openreflex.reflex_index import EVIDENCE_REFRESH_SECONDS, sync_counts
 from openreflex.store import Store
 
 from .test_holdout_pipeline import holdout, run_task
@@ -130,7 +130,8 @@ def test_typical_change_has_a_95_percent_range_and_needs_both_sides():
 
 def test_stop_refreshes_evidence_at_most_every_few_minutes(project, isolated_home):
     approve(project)
-    assert refresh_evidence(project, now=1_000.0) is True
+    assert "evidence" in sync_counts(project, EVIDENCE_REFRESH_SECONDS)
     assert read_state(project)["evidence"]["tasks"] == 0
-    assert refresh_evidence(project, now=1_000.0 + EVIDENCE_REFRESH_SECONDS - 1) is False
-    assert refresh_evidence(project, now=1_000.0 + EVIDENCE_REFRESH_SECONDS) is True
+    assert "evidence" not in sync_counts(project, EVIDENCE_REFRESH_SECONDS), "too soon: only the cheap counts"
+    update_state(project, evidence_at=read_state(project)["evidence_at"] - EVIDENCE_REFRESH_SECONDS)
+    assert "evidence" in sync_counts(project, EVIDENCE_REFRESH_SECONDS)

@@ -2,7 +2,7 @@ import io
 import json
 
 from openreflex import __version__, entrypoint
-from openreflex.claude_ui import claude_settings_path, configure_statusline, remove_statusline
+from openreflex.claude_ui import claude_settings_path, configure_statusline
 from openreflex.entrypoint import (
     _prompt_state,
     _record_hook_runtime,
@@ -212,8 +212,6 @@ def test_claude_statusline_is_added_only_when_user_has_none(project):
     assert data["statusLine"]["command"] == "openreflex statusline"
     assert data["statusLine"]["refreshInterval"] == 2
     assert not (project / ".claude" / "settings.json").exists()
-    assert remove_statusline() is True
-    assert "statusLine" not in json.loads(settings.read_text(encoding="utf-8"))
 
 
 def test_managed_statusline_replaces_only_openreflex_owned_runtime(monkeypatch, project):
@@ -230,7 +228,6 @@ def test_managed_statusline_replaces_only_openreflex_owned_runtime(monkeypatch, 
     current = json.loads(settings.read_text(encoding="utf-8"))["statusLine"]["command"]
     assert current == managed + " statusline"
     assert not (project / ".claude" / "settings.json").exists()
-    assert remove_statusline() is True
 
 
 def test_onboard_enables_project_and_uses_plugin_managed_runtime(monkeypatch, project, tmp_path, capsys):
@@ -258,7 +255,7 @@ def test_onboard_enables_project_and_uses_plugin_managed_runtime(monkeypatch, pr
     assert "runtime source   plugin-managed" in output
 
 
-def test_existing_user_statusline_is_never_replaced_or_removed(project):
+def test_existing_user_statusline_is_never_replaced(project):
     settings = claude_settings_path()
     settings.parent.mkdir(parents=True)
     original = {"statusLine": {"type": "command", "command": "~/my-status.sh"}, "hooks": {}}
@@ -266,7 +263,6 @@ def test_existing_user_statusline_is_never_replaced_or_removed(project):
 
     assert configure_statusline(project) == "preserved-existing"
     assert json.loads(settings.read_text(encoding="utf-8"))["statusLine"] == original["statusLine"]
-    assert remove_statusline() is False
 
 def test_tui_survives_a_non_utf8_console(monkeypatch, project):
     """The dashboard's OpenReflex glyph (U+21BA) must not crash on a legacy Windows console codepage."""

@@ -254,11 +254,6 @@ class Store:
         execution = self.latest(agent, session)
         return execution if execution is not None and execution.ended_at is None else None
 
-    def record_event(self, event_id: str, execution_id: str | None, kind: str, at: float) -> bool:
-        """Returns False when the event was already seen, so retried hooks stay idempotent."""
-        cursor = self.db.execute("INSERT OR IGNORE INTO events VALUES(?,?,?,?)", (event_id, execution_id, kind, at))
-        return cursor.rowcount == 1
-
     def get_meta(self, key: str, default: str | None = None) -> str | None:
         row = self.db.execute("SELECT value FROM meta WHERE key=?", (key,)).fetchone()
         return row[0] if row else default

@@ -151,11 +151,6 @@ def remove_project_integration(project: Path) -> bool:
     return True
 
 
-def remove_project_statusline(project: Path) -> bool:
-    """Backward-compatible cleanup entry point for legacy callers."""
-    return remove_project_integration(project)
-
-
 def configure_statusline(project: Path | None = None) -> str:
     """Configure the OpenReflex status line in Claude's user settings.
 
@@ -186,11 +181,6 @@ def configure_statusline(project: Path | None = None) -> str:
     data["statusLine"] = {"type": "command", "command": desired, "padding": 0, "refreshInterval": 2}
     _write(path, data)
     return "configured"
-
-
-def remove_statusline() -> bool:
-    """Remove only the OpenReflex-owned user-level status line."""
-    return _remove_owned_statusline(claude_settings_path())
 
 
 def plugin_installed() -> bool | None:

@@ -3,7 +3,7 @@
 The corpus is versioned under ``evals/cold_start``. Each task is read-only and has one reviewed
 target file. For every task and repetition, the harness runs fresh copies of the exact same pinned
 repository commit in two conditions: plain Claude Code (baseline), and Claude Code with a freshly
-primed OpenReflex Project Map but no prior Experience (primed).
+built OpenReflex project memory but no prior Experience (primed).
 
 Arm order is deterministically shuffled within each pair to reduce temporal/provider-order bias.
 The harness records real model usage, cost, tool calls, wall time, correctness, and whether the
@@ -93,6 +93,14 @@ class Harness:
                           if k not in {"CLAUDECODE", "CLAUDE_CODE_ENTRYPOINT", "CLAUDE_PROJECT_DIR", "PYTHONPATH"}
                           and not k.startswith("OPENREFLEX_")}
         self.base_env["PATH"] = scripts + os.pathsep + os.environ.get("PATH", "")
+        # People install the plugin's runtime once per version, so it is installed here, outside the timed runs, and
+        # from this checkout rather than the last release.
+        self.base_env["OPENREFLEX_RUNTIME_ROOT"] = str(root / "runtime")
+        self.base_env["OPENREFLEX_BOOTSTRAP_SPEC"] = str(REPO)
+        subprocess.run(["node", str(PLUGIN / "runtime" / "launcher.cjs"), "hook", "claude-code", "SessionStart"],
+                       input=b"{}", env=self.env_for(root / "setup-home"), check=True, capture_output=True, timeout=300)
+        if not list((root / "runtime").glob("v*/.ready")):
+            raise SystemExit("could not install the OpenReflex plugin runtime")
 
     def env_for(self, home: Path) -> dict:
         env = dict(self.base_env)
@@ -149,21 +157,10 @@ def _first_correct_read_index(calls: list[dict], target: str) -> int | None:
     return None
 
 
-def _target_rank(delivered: list[str], target: str) -> int | None:
-    for text in delivered:
-        for line in text.splitlines():
-            if line.startswith("Likely project locations:"):
-                paths = [p.strip().rstrip(".") for p in line.split(":", 1)[1].split(",")]
-                if target in paths:
-                    return paths.index(target) + 1
-    return None
-
-
 def run_condition(harness: Harness, seed: Path, task: dict, condition: str, work: Path, rep: int) -> dict:
     repo = work / f"{task['name']}-{condition}-{rep}-repo"
     home = work / f"{task['name']}-{condition}-{rep}-home"
-    # Preserve the pinned repository's real Git history because Project Map uses Git
-    # structure as one prior. Both arms get independent local clones of the same SHA.
+    # Both arms get independent local clones of the same SHA, with its real Git history.
     subprocess.run(["git", "clone", "--quiet", "--local", str(seed), str(repo)], check=True)
     subprocess.run(["git", "checkout", "--quiet", "--detach", _git_sha(seed)], cwd=repo, check=True)
     env = harness.env_for(home)
@@ -173,13 +170,8 @@ def run_condition(harness: Harness, seed: Path, task: dict, condition: str, work
         harness.cli("approve", "--project", str(repo), cwd=repo, env=env)
         sys.path.insert(0, str(REPO / "src"))
         os.environ["OPENREFLEX_HOME"] = str(home)
-        from openreflex.project_map import enrich_snapshot
         from openreflex.project_memory import build_snapshot
-        snapshot = build_snapshot(repo)
-        enrich_snapshot(repo)
-        tracked_files = snapshot.get("project_map", {}).get("tracked_files", len(snapshot.get("indexed_files", [])))
-    else:
-        tracked_files = None
+        build_snapshot(repo)
 
     run = harness.claude_run(repo, task["prompt"], env, plugin=primed)
     calls = _tool_calls(run)
@@ -201,8 +193,6 @@ def run_condition(harness: Harness, seed: Path, task: dict, condition: str, work
         "calls_to_find_correct_file": (first_correct + 1) if first_correct is not None else None,
         "answer_mentions_target": task["target"].split("/")[-1] in (run["result"].get("result") or ""),
         "openreflex_context_delivered": bool(delivered),
-        "target_rank_in_context": _target_rank(delivered, task["target"]),
-        "tracked_files_in_project_map": tracked_files,
         # API errors (auth, unknown model) arrive as the result text with an empty stderr.
         "stderr_tail": (run["stderr"] + str(run["result"].get("result") or ""))[-500:] if run["code"] != 0 else "",
     }
@@ -343,7 +333,6 @@ def main() -> int:
                         f"{report['exploration_calls']} exploration calls, "
                         f"tokens={report['observed_model_tokens']}, "
                         f"found target: {report['found_correct_file']}, "
-                        f"rank: {report['target_rank_in_context']}, "
                         f"{report['seconds']}s, cost ${report['total_cost_usd']}"
                         + (f"\n    {report['stderr_tail'].strip()}" if report["stderr_tail"] else "")
                     )

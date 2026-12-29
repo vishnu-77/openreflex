@@ -7,6 +7,7 @@ from pathlib import Path
 
 from . import __version__
 from .claude_ui import claude_settings_path
+from .project_memory import read_json
 from .project import approval, approve, home, project_resolution, project_root, revoke
 
 AGENT_CHOICES = ["claude-code", "codex", "cursor", "opencode"]
@@ -348,16 +349,8 @@ def cmd_self(args) -> int:
     return 2
 
 
-def _json(path: Path) -> dict:
-    try:
-        value = json.loads(path.read_text(encoding="utf-8"))
-        return value if isinstance(value, dict) else {}
-    except (OSError, ValueError):
-        return {}
-
-
 def _claude_plugin_enabled() -> bool:
-    settings = _json(claude_settings_path())
+    settings = read_json(claude_settings_path())
     enabled = settings.get("enabledPlugins")
     if isinstance(enabled, dict):
         return any("openreflex" in str(name).lower() and value is not False for name, value in enabled.items())

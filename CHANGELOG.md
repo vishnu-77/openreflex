@@ -2,6 +2,18 @@
 
 All notable changes to OpenReflex are listed here. Versions follow [Semantic Versioning](https://semver.org/).
 
+## Unreleased
+
+- Removed the Project Map (tracked files, symbols, dependencies, co-change links) and the per-file support counters.
+  No hint has used them since 0.10.0; only the status screens counted them. The pane, dashboard and `openreflex memory`
+  no longer show these rows, and an older project-memory file is rebuilt without them.
+- Removed code nothing called: the unused execution-state module, the old prompt-word file matching, the cold-start
+  benchmark of that matching, and several duplicate helpers.
+- Claude Code: each hook starts Python once instead of twice. The plugin remembers that its runtime has the right
+  version and asks again only after a failure.
+- The live evaluation installs the plugin runtime once, before the timed runs, and from the checkout being evaluated.
+  Earlier timings included that one-time install in every OpenReflex run.
+
 ## 0.11.1 (2026-12-03)
 
 - Claude Code: the OpenReflex pane no longer opens by itself at session start, so it takes no room from the chat.

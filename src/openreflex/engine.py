@@ -94,11 +94,6 @@ class Engine:
             self.store.put(execution)
         return ambient_text(context) if context.injected and can_inject else None
 
-    def take_pending_context(self, agent: str, session: str) -> str | None:
-        with self.store.transaction():
-            execution = self.store.active(agent, session)
-            return self._deliver(execution, None, True) if execution is not None else None
-
     def _deliver(self, execution: Execution, message: str | None, deliverable: bool) -> str | None:
         """Hold context/alerts raised on events the agent cannot display; release them at the next one that can."""
         if execution.holdout:
@@ -355,8 +350,8 @@ class Engine:
         """Delete one past task and everything learned from it; returns how many nodes of each kind were removed.
 
         Derived memory is recomputed from what remains (ADR 0001, deletion): the Reflexes of the task's families,
-        other tasks' recall records that pointed at it, and the Project Map's file support. Forgetting an id that
-        is already gone raises and changes nothing.
+        and other tasks' recall records that pointed at it. Forgetting an id that is already gone raises and
+        changes nothing.
         """
         with self.store.transaction():
             experience = self.store.get(experience_id) if self.store.exists(experience_id) else None
@@ -396,9 +391,6 @@ class Engine:
             dropped = recompile_families(self.store, families, self.clock())["reflexes_dropped"]
             if dropped:
                 removed["ProjectReflex"] += dropped
-        from .reflex_index import recompute_file_support  # reflex_index imports this module
-
-        recompute_file_support(self.project, self)
         return dict(removed)
 
     def preview(self, description: str) -> str:
