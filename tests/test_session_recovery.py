@@ -77,13 +77,10 @@ def test_git_bash_paths_are_understood(repo):
     assert file_paths({"command": f"cd /{drive[0].lower()}{rest}/src && cat auth.py"}, repo, repo.parent) == ["src/auth.py"]
 
 
-def test_an_error_with_no_name_or_no_file_teaches_nothing(engine, clock):
-    script = [("Bash", {"command": "ls a"}, False, "Exit code 1"), ("Bash", {"command": "ls b"}, True, None),
-              ("Bash", {"command": "pytest"}, False, "KeyError: 'retry_id'"), ("Bash", {"command": "pytest -q"}, True, None)]
-    _, messages = run_task(engine, clock, "s1", TASK, script)
-    assert not engine.store.list("Lesson", "kind", "resolution")
-    _, messages = run_task(engine, clock, "s2", TASK, script)
-    assert not [m for m in messages if m and "resolved before" in m]
+def test_an_error_that_names_nothing_teaches_nothing(engine, clock):
+    script = [("Bash", {"command": f"ls {name}"}, False, "Exit code 1") for name in "abcd"]
+    run_task(engine, clock, "s1", TASK, script)
+    assert not engine.store.list("Lesson", "kind", "failure-loop")
 
 
 def test_a_session_started_outside_any_repository_is_recorded_where_it_works(tmp_path, repo):

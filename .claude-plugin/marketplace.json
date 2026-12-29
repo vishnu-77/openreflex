@@ -8,7 +8,7 @@
     {
       "name": "openreflex",
       "source": "./plugins/openreflex",
-      "description": "Local project memory: records what worked, and hands back the files, checks and fixes a task needs."
+      "description": "Local project memory: records what worked, and hands back the files and checks a task needs."
     }
   ]
 }

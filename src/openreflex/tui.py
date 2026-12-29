@@ -198,7 +198,6 @@ def dashboard(project: Path, *, colour: bool | None = None) -> str:
               f"  known outcomes   {state.get('known_outcomes', 0)}",
               f"  verified         {state.get('verified', 0)}",
               f"  lessons          {state.get('lessons', 0)}",
-              f"  known fixes      {state.get('known_fixes', 0)}",
               "", "CURRENT TASK",
               f"  phase            {phase.upper()}",
               f"  mode             {str(task.get('mode') or 'build').upper()}",

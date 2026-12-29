@@ -262,7 +262,6 @@ export const register: Register = on => {
           : <Text dimColor>{`Last hint · ${ago(now - last.at)} ago`}</Text>)}
         {enabled && open && last !== undefined && last.lines.slice(0, 3).map(line => <Text color="green">{clip(line, width)}</Text>)}
         {enabled && open && row('Memory', `${n(st.experiences)} stored experiences · ${n(st.lessons)} lessons · ${n(st.facts)} facts`)}
-        {enabled && open && row('Fixes', `${n(st.known_fixes)} known · the same check passed after the edit`)}
         {/* Counts of verified outcomes live under Checked, from the same tasks status counts; this row names the check. */}
         {enabled && open && row('Verify', `last check: ${st.verification ?? '—'}`)}
         {enabled && open && row('Now', live)}

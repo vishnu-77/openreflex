@@ -1,5 +1,5 @@
-"""The walkthrough a user sees, end to end: a start recap naming the file a known fix was made in, a pivot to
-test-first once exploration stalls, and a completion that says what was learned."""
+"""The walkthrough a user sees, end to end: a start recap, a pivot to test-first once exploration stalls, and a
+completion."""
 import json
 
 import pytest
@@ -47,41 +47,24 @@ def run(project, factory, clock, session, prompt, steps):
 
 
 def test_the_walkthrough(project, factory, clock):
-    for path in ("src/auth/session.py", "src/auth/validator.py", "tests/test_auth.py"):
-        (project / path).parent.mkdir(parents=True, exist_ok=True)
-        (project / path).write_text("", encoding="utf-8")
     approve(project)
     for n in range(2):  # earlier: the test showed the bug and an edit in session.py fixed it
         run(project, factory, clock, f"old{n}", "Fix the login bug where expired session tokens are still accepted",
             [FAIL, read("src/auth/session.py"), EDIT, PASS])
-    explore = [read("src/auth/session.py"), read("src/auth/validator.py"), read("tests/test_auth.py")] + \
-              [("Grep", {"pattern": w}, None) for w in ("expires", "token_ttl", "is_valid", "utcnow", "leeway", "refresh")] + \
-              [read(f) for f in ("src/auth/models.py", "src/auth/config.py", "src/auth/jwt.py", "src/app.py", "README.md",
-                                 "docs/auth.md")]
+    explore = [read(f"src/auth/m{i}.py") for i in range(30)]
     seen = run(project, factory, clock, "new", "fix expired authentication tokens still being accepted",
                explore + [FAIL, EDIT, PASS])
 
     start = seen[0].splitlines()
-    assert start[0].startswith("↺ OpenReflex · ")
-    assert start[1].startswith("2 experiences · test-first ") and start[1].endswith("context tokens")
-    assert start[2] == "OpenReflex context → likely src/auth/session.py · test-first recommended"
+    assert start[0].startswith("↺ OpenReflex · ") and len(start) == 2
+    assert start[1].startswith("2 experiences · test-first ") and start[1].endswith("+0 context tokens")
 
-    stall = next(text for text in seen[1:16] if text)
-    assert seen.index(stall) == 15, "with a known fix, 15 exploring calls is a stall"
-    assert stall.splitlines()[1] == "15 calls · budget 50% · pivot → test-first"
+    assert not any(seen[1:16]), "reading is how the work starts"
+    stall = next(text for text in seen[16:] if text)
+    assert "pivot → test-first" in stall.splitlines()[1]
 
     done = seen[-1].splitlines()
-    assert done[0] == "↺ OpenReflex · COMPLETE"
-    assert done[1].startswith("success · test-first · 18 calls")
-    assert done[2] == ('learned → "FAILED tests/test_auth.py::test_expired - AssertionError: expired token accepted" (from test) was resolved by an edit in '
-                       "src/auth/session.py; the same check then passed")
-
-
-def test_without_a_known_fix_exploration_gets_more_room(project, factory, clock):
-    approve(project)
-    explore = [read(f"src/m{i}.py") for i in range(15)]
-    seen = run(project, factory, clock, "new", "fix expired authentication tokens still being accepted", explore)
-    assert not any(seen[1:16]), "no fix to point at: reading is how the work starts"
+    assert done == ["↺ OpenReflex · COMPLETE", done[1]] and done[1].startswith("success · test-first · 33 calls")
 
 
 def test_snapshots_from_a_newer_writer_still_load():

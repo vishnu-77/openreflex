@@ -1,12 +1,11 @@
 """Simulated benchmark: baseline agent vs. the same agent guided by OpenReflex.
 
 What this measures: whether the real engine (hook events in, contexts/alerts out) learns from noisy outcomes
-fast enough to route toward better strategies, surface useful files, and cut failure loops, and how that
-compounds over repeated task families.
+fast enough to route toward better strategies and cut failure loops, and how that compounds over repeated
+task families.
 
 What this does NOT measure: real-world agent gains. Every environment parameter below (strategy success
-rates, call counts, how much a file hint saves, how often an agent heeds an alert) is an explicit assumption
-in SIMULATION_ASSUMPTIONS. Validate claims with A/B runs on real tasks before quoting them.
+rates, call counts, how often an agent heeds an alert) is an explicit assumption in SIMULATION_ASSUMPTIONS. Validate claims with A/B runs on real tasks before quoting them.
 """
 
 import random
@@ -22,7 +21,6 @@ from .store import Store
 SIMULATION_ASSUMPTIONS = {
     "baseline_strategy": "inspect-first 60%, otherwise uniform among the three strategies (no memory)",
     "guided_follow_rate": 0.8,
-    "file_hint_search_reduction": "search/read calls drop from 6-9 to 2-3 when the context names relevant files",
     "alert_heed_rate": 0.7,
     "failure_loop": "probability per task is family-specific; an unheeded loop runs 5 extra failing attempts",
     "seconds_per_call": 25,
@@ -98,16 +96,15 @@ class Agent:
 def episode(agent: Agent, family: Family, index: int) -> dict:
     rng, session = agent.rng, f"{family.name}-{index}"
     prompt = rng.choice(family.templates).format(x=rng.choice(VARIANTS))
-    context = agent.engine.prompt("sim", session, prompt)
+    agent.engine.prompt("sim", session, prompt)
     engine_pick = agent.engine.store.get(agent.engine.store.latest("sim", session).recommended_path_id).strategy
 
     habit = "inspect-first" if rng.random() < 0.6 else rng.choice(STRATEGIES)
     strategy = engine_pick if agent.guided and rng.random() < SIMULATION_ASSUMPTIONS["guided_follow_rate"] else habit
-    hinted = agent.guided and context is not None and any(f in context for f in family.files)
 
     start_calls, tokens = agent.calls, 0
     area = family.files[0].rsplit("/", 1)[0]
-    for i in range(rng.randint(2, 3) if hinted else rng.randint(6, 9)):
+    for i in range(rng.randint(6, 9)):
         category = "search" if i % 2 == 0 else "read"
         name, args = ("Grep", {"pattern": f"{family.name}-{i}", "path": area}) if category == "search" else \
             ("Read", {"file_path": family.files[i % len(family.files)]})
@@ -154,9 +151,6 @@ def episode(agent: Agent, family: Family, index: int) -> dict:
 def run_arm(guided: bool, episodes: int, seed: int) -> list[dict]:
     rng = random.Random(seed)
     with tempfile.TemporaryDirectory() as directory:
-        for path in {file for family in FAMILIES for file in family.files}:  # hints name only files that exist
-            (Path(directory) / path).parent.mkdir(parents=True, exist_ok=True)
-            (Path(directory) / path).touch()
         clock = [1_700_000_000.0]
         engine = Engine(Path(directory), Store(Path(directory) / "bench.sqlite3"), clock=lambda: clock[0])
         try:

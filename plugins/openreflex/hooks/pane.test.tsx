@@ -11,7 +11,7 @@ const PANE = {
 
 const ON = { project: 'opentrajectory', phase: 'ready', project_enabled: true, experiences: 15, lessons: 16, updated_at: 20,
   // verified here is the unfiltered store count; the pane must show only evidence.outcomes.verified.
-  known_fixes: 4, verification: 'test', verified: 1,
+  verification: 'test', verified: 1,
   evidence: { tasks: 17, outcomes: { independently_verified: 0, check_passed: 2, agent_reported: 1, inferred: 5, unknown: 7 }, recall: { shown: 9, checkable: 3, used: 2, chance: 0.556 }, verdict: { state: 'early' as const, line: 'Too early to tell: 3 hints shown, 2 used' }, holdout: { shown: 14, held_out: 0, min_side: 30, tool_call_change: null, low: null, high: null } } }
 
 test('only OpenReflex lines are kept, without the tag', () => {
@@ -77,7 +77,6 @@ test('the pane stays compact by default; verbose verdict and numbers wait behind
   expect((await ui.find({ type: 'Text', text: /15 stored experiences/ }))?.text).toBeDefined()
   expect((await ui.find({ type: 'Text', text: /2 check passed · 1 agent said · 5 inferred · 7 unknown$/ }))?.text).toBeDefined()
   expect((await ui.find({ type: 'Text', text: /used 2 \(67%\) · chance 56%/ }))?.text).toBeDefined()
-  expect((await ui.find({ type: 'Text', text: /4 known · the same check passed after the edit/ }))?.text).toBeDefined()
   expect(await ui.find({ type: 'Text', text: /proven/ })).toBeUndefined()
   expect((await ui.find({ type: 'Text', text: /last check: test/ }))?.text).toBeDefined()
   // No bare "verified" on screen: the old store count (verified: 1) must not reappear, and a passing check is not

@@ -56,7 +56,7 @@ def test_state_file_has_what_the_pane_shows(project):
     assert raw["phase"] == "watch"
     assert isinstance(raw["updated_at"], float)
     assert {"label", "status", "target"} <= set(raw["activity"])
-    for count in ("experiences", "lessons", "known_fixes", "verified"):
+    for count in ("experiences", "lessons", "verified"):
         assert isinstance(raw[count], int), count
     assert read_state(project) == raw
 

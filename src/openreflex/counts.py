@@ -27,7 +27,6 @@ def sync_counts(project: Path, evidence_every: float = 0) -> dict[str, object]:
             "verified": sum(engine.store.count("Outcome", "evidence_level", level) for level in sorted(VERIFIED_LEVELS)),
             "known_outcomes": outcomes - engine.store.count("Outcome", "status", "unknown"),
             "lessons": engine.store.count("Lesson"),
-            "known_fixes": len(engine.known_fixes()),
         }
         if now - float(read_state(project).get("evidence_at") or 0) >= evidence_every:
             counts.update(evidence=evidence(engine), evidence_at=round(now, 3))

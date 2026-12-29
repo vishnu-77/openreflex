@@ -16,11 +16,10 @@ Without that memory, a new session can repeat the same investigation, retry the 
 
 | When your agent is… | What OpenReflex can bring back |
 | --- | --- |
-| Fixing a related bug | The file involved in a previous fix and the check that passed. |
-| Hitting an error this project has fixed before | The file it was fixed in, once the same check has passed after that edit. |
+| Opening a file earlier tasks worked on | The other files those tasks changed together with it, and the check that passed. |
 | Carrying on after its context was compacted (Claude Code) | The files this session worked with most, and the last check with its result. |
 
-**For example:** Last time a build failed with a particular error, an edit to a fixture made the same build pass. When that error shows up again, OpenReflex can point to the fixture, as long as the file is still there. The agent still checks whether it applies and runs the test on the current change.
+**For example:** Two earlier tasks changed `auth.py` together with `test_auth.py`. When a new task opens `auth.py`, OpenReflex names that test file. The agent still checks whether it applies and runs the test on the current change.
 
 OpenReflex also watches for repeated failures and stalled progress during a task. It can suggest a different approach instead of letting the same attempt run again. Guidance depends on the host: Claude Code can block an identical call after two failures if there has been no edit or passing check in between. Other integrations flag the retry.
 
@@ -71,7 +70,7 @@ The standalone `install` command enables memory for the current project. Codex h
 [![Recorded OpenReflex session showing an agent fixing a bug and running a verification check](docs/screenshots/claude-code-session.gif)](docs/walkthrough.md)
 
 1. Finish a real task and verify it. For a code change, run the focused test or build check rather than stopping after the edit.
-2. Start a fresh session in the same project and give the agent a related task. Look for a specific file, check, or previous resolution instead of a generic project summary.
+2. Start a fresh session in the same project and give the agent a related task. Look for a specific file or check instead of a generic project summary.
 3. Inspect what OpenReflex captured and what it can recall. If the project has no relevant lesson yet, there may be nothing useful to surface.
 
 ```sh
@@ -84,8 +83,8 @@ With the Claude Code plugin, use `/openreflex status` and `/openreflex why` to i
 
 ## How it works
 
-1. **Record evidence.** Agent hooks capture tool activity and outcomes, such as a passing test after an edit or an error that a later step resolved.
-2. **Recall a relevant lesson.** When a task matches prior work, OpenReflex can supply a small amount of context instead of replaying the old session. `openreflex fixes` lists the errors it knows a proven fix for.
+1. **Record evidence.** Agent hooks capture tool activity and outcomes, such as a passing test after an edit or an error that keeps coming back.
+2. **Recall a relevant lesson.** When a task matches prior work, OpenReflex can supply a small amount of context instead of replaying the old session.
 3. **Watch for wasted work.** During execution, OpenReflex can flag a failure loop or stalled progress and suggest whether to continue, change approach, or check in with the user.
 
 Supported agents working in the same local project can share its memory. Day-to-day capture and recall run through the integrations; the model doesn't have to remember to call a tool. [MCP diagnostics](https://openreflex.cc/docs#mcp) are separate from this default path.

@@ -26,9 +26,9 @@ def call(agent, event, payload, factory):
 def seed_experience(project, factory, clock, agent="claude-code"):
     base = {"session_id": "old", "cwd": str(project)}
     call(agent, "UserPromptSubmit", {**base, "prompt": "Fix the login bug where expired tokens are accepted"}, factory)
-    # A failing test fixed by an edit leaves a resolution lesson: specific evidence worth injecting next time.
+    # The same failure in three rounds leaves a failure-loop lesson: specific evidence worth injecting next time.
     steps = [("Bash", {"command": "pytest -q"}, "FAILED tests/test_auth.py::test_expired - AssertionError: expired token accepted"),
-             ("Edit", {"file_path": "src/auth.py"}, None), ("Bash", {"command": "pytest -q"}, None)]
+             ("Edit", {"file_path": "src/auth.py"}, None)] * 3 + [("Bash", {"command": "pytest -q"}, None)]
     for index, (tool, arguments, error) in enumerate(steps):
         clock.advance(10)
         payload = {**base, "tool_name": tool, "tool_input": arguments, "tool_use_id": f"old-{index}"}
@@ -59,7 +59,7 @@ def test_claude_code_round_trip_injects_additional_context(project, factory, clo
                                                        "prompt": "Fix login bug: expired tokens are still accepted"}, factory)
     data = json.loads(output)
     assert data["hookSpecificOutput"]["hookEventName"] == "UserPromptSubmit"
-    assert "src/auth.py" in data["hookSpecificOutput"]["additionalContext"]
+    assert "looped 3x" in data["hookSpecificOutput"]["additionalContext"]
 
 
 def test_claude_code_failure_event_records_error_signature(project, factory, clock):

@@ -153,7 +153,6 @@ def cmd_status(args) -> int:
     print(f"  hints: {data['evidence']['verdict']['line']}")
     print(f"  enabled: {data['enabled']}   agents: {', '.join(data['engagement']['agents']) or '-'}")
     print(f"  tasks: {data['engagement']['tasks']}   experiences: {data['engagement']['experiences']}   lessons: {data['lessons']}")
-    print(f"  known fixes: {data['known_fixes']}")
     print(f"  first session captured: {data['activation']['first_session_captured']}   "
           f"seconds to first task: {data['activation']['seconds_to_first_task']}")
     print(f"  tasks that used prior experience: {reuse['benefit_rate']}")
@@ -167,8 +166,8 @@ def cmd_status(args) -> int:
           f"{holdout['shown']['model_tokens']} shown vs {holdout['held_out']['model_tokens']} held out "
           f"(n={holdout['shown']['n']}/{holdout['held_out']['n']}, change {holdout['model_token_change']})")
     prevented = data["prevented"]
-    print(f"  repeated failing calls refused: {prevented['blocked_retries']}   known fixes shown: "
-          f"{prevented['known_fixes_shown']}   /clear suggestions: {prevented['context_reset_hints']}")
+    print(f"  repeated failing calls refused: {prevented['blocked_retries']}   "
+          f"/clear suggestions: {prevented['context_reset_hints']}")
     print(f"  path checks: {path_check['comparisons']}   better option found: {path_check['better_option_found']}   "
           f"routing agreement: {routing['agreement']}")
     overhead = data["openreflex_overhead"]
@@ -441,7 +440,7 @@ def cmd_benchmark(args) -> int:
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="openreflex", description="Ambient execution intelligence for coding agents.",
-        epilog="Also available: tui, memory, fixes, tokens, statusline (run `openreflex <name> --help` for details).",
+        epilog="Also available: tui, memory, tokens, statusline (run `openreflex <name> --help` for details).",
     )
     parser.add_argument("--version", action="version", version=__version__)
     sub = parser.add_subparsers(dest="command", required=True)

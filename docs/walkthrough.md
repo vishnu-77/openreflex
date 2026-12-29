@@ -1,7 +1,7 @@
 # OpenReflex, end to end: a real Claude Code session, then the next one
 
 > **Recorded with 0.3.0.** Current versions add less: the working approach and the "Likely relevant files" line are no
-> longer handed to the model, and a known fix is shown only when its error comes back. See the changelog.
+> longer handed to the model. See the changelog.
 
 Everything below was captured on 2026-09-14 from real, interactive Claude Code sessions (v2.1.270, Sonnet 5) on
 Windows 11, with OpenReflex 0.3.0 installed the normal way. The terminal images are unedited window captures with the

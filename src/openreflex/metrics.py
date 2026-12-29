@@ -233,7 +233,6 @@ def project_metrics(engine: Engine, approval_record: dict | None = None, now: fl
 
     alerts = Counter(a for e in executions for a in e.alerts if not a.startswith(MARKERS))
     alerts["retry_warning"] = sum(1 for e in executions for a in e.alerts if a.startswith("retry:") and not e.holdout)
-    alerts["known_fix"] = sum(1 for e in executions for a in e.alerts if a.startswith("fix:") and not e.holdout)
     verdicts = Counter(v.split(":")[0].split("@")[0] for e in executions for v in e.verdicts)
     # After a pivot or stop, did the task still reach a verified success? (observational)
     advised = [x for x in known if any(v.startswith(("pivot", "stop")) for v in x.verdicts)]
@@ -318,7 +317,6 @@ def project_metrics(engine: Engine, approval_record: dict | None = None, now: fl
         },
         "prevented": {
             "blocked_retries": int(store.get_meta("blocked_retries", "0") or 0),
-            "known_fixes_shown": alerts["known_fix"],
             "context_reset_hints": int(store.get_meta("reset_hints", "0") or 0),
         },
         "path_check": {"comparisons": len(comparisons), "better_option_found": len(better_options),
@@ -330,6 +328,5 @@ def project_metrics(engine: Engine, approval_record: dict | None = None, now: fl
         "execution_control": {"verdicts": dict(verdicts),
                               "success_after_pivot_or_stop": _avg(x.status == "success" for x in advised),
                               "tasks_within_tool_call_budget": _avg(within_budget)},
-        "known_fixes": len(engine.known_fixes()),
         "lessons": len(store.list("Lesson", limit=100_000)),
     }

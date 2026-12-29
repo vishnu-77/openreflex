@@ -156,5 +156,4 @@ class ProjectInsightsResult(BaseModel):
     routing: RoutingMetrics = Field(description="Recommendation agreement with retrospective realised performance.")
     live_alerts: dict[str, int] = Field(description="Counts of loop, repetition, stagnation, context and budget alerts.")
     execution_control: ExecutionControlMetrics = Field(description="Runtime verdict and budget-adherence metrics.")
-    known_fixes: int = Field(ge=0, description="Errors with a fix that a passing check proved and whose files still exist.")
     lessons: int = Field(ge=0, description="Number of extracted lessons retained in this project.")

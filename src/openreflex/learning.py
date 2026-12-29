@@ -9,7 +9,7 @@ import re
 from collections import Counter
 
 from .models import CandidatePath, Execution, Experience, Lesson, Outcome, Status, ToolCall
-from .privacy import FAILED_TEST, PROGRESS, UNCHANGING, VERIFICATION
+from .privacy import VERIFICATION
 from .routing import utility
 
 IDLE_GAP_CAP = 300  # waiting on the user between turns is not execution time
@@ -134,20 +134,17 @@ GENERIC_ERROR = re.compile(r"exit code:? \S+|\w+ failed|no completion observed|"
                            r"(?:Found )?<n> (?:errors?|failed|passed|problems?)\b.*|[=!-]{2,} .* [=!-]{2,}|"
                            r"\[?ELIFECYCLE.*|.*Test failed\. See above.*|error: test failed.*|FAILED \(.*|"
                            r"npm (?:ERR!|error).*", re.I)
-MAX_FIX_FILES = 3
 
 
 def is_specific(lesson: Lesson) -> bool:
-    """Whether a lesson about an error can be acted on. A fix needs the calls that prove it, which fixes recorded
-    before 0.12 do not have; a loop needs an error that says more than "Exit code 1"."""
-    if lesson.kind == "resolution":
-        return len(lesson.evidence_ids) > 3
+    """Whether a lesson can be acted on. Not a loop on an error that says only "Exit code 1", nor a "resolution":
+    those named a fix for an error and were removed in 0.12, but older histories still hold them."""
     error = re.search(r'"(.*)"', lesson.text)
-    return lesson.kind != "failure-loop" or not (error and GENERIC_ERROR.fullmatch(error[1]))
+    return lesson.kind != "resolution" and (
+        lesson.kind != "failure-loop" or not (error and GENERIC_ERROR.fullmatch(error[1])))
 
 
-def extract_lessons(experience: Experience, calls: list[ToolCall], fixes: list[tuple[ToolCall, ToolCall, list[ToolCall]]],
-                    alerts: list[str]) -> list[Lesson]:
+def extract_lessons(experience: Experience, calls: list[ToolCall], alerts: list[str]) -> list[Lesson]:
     lessons: list[Lesson] = []
     task_class = experience.task_class
 
@@ -168,13 +165,6 @@ def extract_lessons(experience: Experience, calls: list[ToolCall], fixes: list[t
         shown = ", ".join(edited[:5])
         add("files", tuple(edited[:5]), f"Changes for this kind of task landed in: {shown}.", 0.55, [])
 
-    for failed, passed, edits in fixes:
-        if FAILED_TEST.match(failed.error_signature or ""):  # any other error can come from anywhere
-            where = ", ".join(sorted({f for edit in edits for f in edit.files}))
-            add("resolution", (failed.error_signature,),
-                f"\"{failed.error_signature}\" (from {failed.category}) was resolved by an edit in {where}; "
-                "the same check then passed.", 0.6, [failed.id, passed.id, *(edit.id for edit in edits)])
-
     signatures = Counter(c.error_signature for c in calls if c.status == "failure" and c.error_signature)
     for signature, count in signatures.items():
         if count >= 3:
@@ -189,28 +179,3 @@ def extract_lessons(experience: Experience, calls: list[ToolCall], fixes: list[t
             "Large tool outputs dominated context; use targeted reads/searches and filtered command output.", 0.45, [])
     return [lesson for lesson in lessons if is_specific(lesson)]
 
-
-def proven_fixes(calls: list[ToolCall]) -> list[tuple[ToolCall, ToolCall, list[ToolCall]]]:
-    """Each failed check, the same check passing later, and the edits made in between.
-
-    The same check is the same command, or one covering the same files: a pass on something else proves nothing.
-    Edits across more than MAX_FIX_FILES files do not say which of them mattered, and neither does an edit when a
-    script that may have changed other files ran as well.
-    """
-    fixes, open_failures, edits = [], {}, []
-    for index, call in enumerate(calls):
-        if call.category == "edit" and call.status == "success" and call.files:
-            edits.append((index, call))
-        elif call.category in VERIFICATION and call.status == "failure":
-            open_failures[call.fingerprint] = (index, call)
-        elif call.category in VERIFICATION and call.status == "success":
-            for key, (failed_at, failed) in list(open_failures.items()):
-                same_files = failed.files and set(failed.files) <= set(call.files)
-                if failed.category != call.category or not (key == call.fingerprint or same_files):
-                    continue
-                del open_failures[key]
-                between = [edit for at, edit in edits if at > failed_at]
-                unseen = any(c.category not in UNCHANGING | PROGRESS | {"vcs"} for c in calls[failed_at + 1:index])
-                if between and not unseen and len({f for edit in between for f in edit.files}) <= MAX_FIX_FILES:
-                    fixes.append((failed, call, between))
-    return fixes

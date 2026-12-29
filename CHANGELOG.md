@@ -10,8 +10,6 @@ All notable changes to OpenReflex are listed here. Versions follow [Semantic Ver
 - A check counts as passed or failed only when its result was seen. The exit code is used when it is the check's own;
   behind a pipe, `|| true` or a later command, the check's own summary decides, now also for npm, pnpm, vitest, mocha and
   `node --test`. A check that was only started in the background, or whose output says nothing, counts as neither.
-- A known fix needs an error that names the failing test, and is not kept when a script ran in between that may have
-  made the fix. An exception such as `KeyError` alone could come from anywhere and led to the wrong file.
 - `openreflex install claude-code` no longer removes the hooks it has just written.
 - More secrets are masked before anything is stored: passwords in addresses, `--password X`, `Authorization` headers,
   AWS, Slack, GitLab, npm and Google keys, and web tokens.
@@ -23,16 +21,16 @@ All notable changes to OpenReflex are listed here. Versions follow [Semantic Ver
 - **Removed Reflexes**, with the `get_project_reflexes` MCP tool and `openreflex reflexes`. Their steps had not been shown
   to the agent since 0.11.0, and of 275 stored on one real history only 2 named a file. Opening a project's database
   deletes its stored Reflexes, and versions before this one can no longer read that database.
-- Known fixes are stricter: a check fails with a named error, files are edited, and the **same** check then passes. The
-  hint names those files, and stops when one is gone or when three tasks were shown it and none used it. Fixes recorded
-  by earlier versions are not shown, because nothing proves them. `openreflex fixes` lists what is known.
+- **Removed known fixes** ("this error was resolved before by an edit in X"), with the "learned" line and the "likely file"
+  line in the recaps. They could name the wrong file, and once the rules were strict enough to prevent that, 272 failed
+  checks on real sessions gave one fix, whose error never came back. Ones stored by earlier versions are ignored.
+  The simulated benchmark no longer assumes a file hint, and so no longer shows fewer calls, only better choices of approach.
 - The guard that refuses a repeated failing call now lets it through after any call that may have changed a file, not
   only after a recorded edit.
 - Claude Code: after a compaction, the agent is told which files this session worked with most and how the last check
   went. Only in a repository, and never for held-out tasks.
 - Files named in shell commands are recorded (existing project files only; the command itself is still not kept).
 - A session started outside any repository is recorded in the enabled repository it works on, not in the start folder.
-- "Known fix" hints no longer repeat errors that say only "Exit code 1", or fixes that name no file.
 - Removed the Project Map (tracked files, symbols, dependencies, co-change links) and the per-file support counters.
   No hint has used them since 0.10.0; only the status screens counted them. The pane, dashboard and `openreflex memory`
   no longer show these rows, and an older project-memory file is rebuilt without them.

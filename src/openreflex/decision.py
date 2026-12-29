@@ -46,7 +46,6 @@ class DecisionSnapshot:
     outcome: str | None = None
     model_tokens: int | None = None
     token_usage: dict[str, int | float] = field(default_factory=dict)
-    note: str = ""  # one plain line: the file a known fix names (start) or what was learned (complete)
 
     def as_dict(self) -> dict:
         return asdict(self)
@@ -159,8 +158,6 @@ def render_recap(snapshot: DecisionSnapshot, previous: DecisionSnapshot | None =
         if snapshot.expected_regret is not None and snapshot.next_best_strategy:
             summary.append(f"regret {snapshot.expected_regret:.2f} vs {snapshot.next_best_strategy}")
         lines = [f"↺ OpenReflex · {state}", " · ".join(part for part in summary if part)]
-        if snapshot.note:
-            lines.append(snapshot.note)
         return "\n".join(lines)
 
     delta = ""
@@ -174,8 +171,6 @@ def render_recap(snapshot: DecisionSnapshot, previous: DecisionSnapshot | None =
         label = snapshot.strategy or "working approach"
         lines = [first, f"{snapshot.evidence_count} experiences · {label} {success} · {calls} · "
                         f"+{snapshot.context_tokens} context tokens"]
-        if snapshot.note:
-            lines.append(snapshot.note)
         return "\n".join(lines)
 
     parts = [f"{snapshot.actual_tool_calls} calls"] if snapshot.actual_tool_calls is not None else []

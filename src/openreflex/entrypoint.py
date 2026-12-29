@@ -52,7 +52,7 @@ CONTROL_SESSION_TTL_SECONDS = 600
 CONTROL_PROMPT = re.compile(r"^\s*/openreflex(?::openreflex)?(?:\s|$)", re.I)
 CONTROL_NATURAL = re.compile(
     r"^\s*(?:please\s+)?(?:enable|disable)\s+openreflex(?:\s+for)?\s+(?:this|the|current)\s+project[.!]?\s*$"
-    r"|^\s*(?:please\s+)?(?:run\s+)?openreflex\s+(?:approve|revoke|status|doctor|why|trace|fixes|memory)[.!]?\s*$",
+    r"|^\s*(?:please\s+)?(?:run\s+)?openreflex\s+(?:approve|revoke|status|doctor|why|trace|memory)[.!]?\s*$",
     re.I,
 )
 
@@ -80,7 +80,7 @@ def _is_openreflex_control_tool(payload: dict) -> bool:
         return False
     return bool(
         re.search(r"runtime[/\\]launcher\.cjs[^\n]*\bcontrol\b", command, re.I)
-        or re.search(r"(^|[;&|]\s*)openreflex\s+(?:approve|revoke|status|doctor|why|trace|fixes|memory)\b", command, re.I)
+        or re.search(r"(^|[;&|]\s*)openreflex\s+(?:approve|revoke|status|doctor|why|trace|memory)\b", command, re.I)
     )
 
 
@@ -487,7 +487,7 @@ def _compact_overview(project: Path, plugin_root: str | None = None) -> int:
     print(f"Project      {project.name}")
     if enabled:
         experiences = int(state.get("experiences", 0) or 0)
-        print(f"Memory       {experiences} experiences · {int(state.get('known_fixes', 0) or 0)} known fixes")
+        print(f"Memory       {experiences} experiences")
     else:
         print("Memory       not enabled")
     print(f"Runtime      {'aligned' if aligned else f'plugin {plugin_version} / runtime {runtime_version}'}")
@@ -529,14 +529,12 @@ def _control(argv: list[str]) -> int:
         return cli.main(["why", "--project", str(project)])
     if request == "trace":
         return cli.main(["trace", "--project", str(project)])
-    if request == "fixes":
-        return _fixes(["--project", str(project)])
     if request == "memory":
         return _memory(["--project", str(project)])
 
     print("OPENREFLEX / COMMAND")
     print(f"  unknown     {request or '-'}")
-    print("  available   approve · status · fixes · memory · doctor · why · trace · revoke")
+    print("  available   approve · status · memory · doctor · why · trace · revoke")
     return 2
 
 
@@ -607,28 +605,6 @@ def _memory(argv: list[str]) -> int:
     return 0
 
 
-
-
-def _fixes(argv: list[str]) -> int:
-    from .engine import Engine
-
-    if argv and argv[0] in {"-h", "--help"}:
-        print("usage: openreflex fixes [--project PATH]\n")
-        print("Show the errors this project has fixed, where, and which check proved it.")
-        return 0
-    project = project_root(_project_arg(argv))
-    engine = Engine(project)
-    try:
-        fixes = engine.known_fixes()
-    finally:
-        engine.close()
-    print("OPENREFLEX / KNOWN FIXES")
-    print(f"  project     {project}")
-    if not fixes:
-        print("  none yet    kept when a check fails with a named error, a file is edited, and the same check passes")
-    for lesson, tasks in fixes:
-        print(f"  - {lesson.text}" + (f" ({tasks} tasks)" if tasks > 1 else ""))
-    return 0
 
 
 def _tokens(argv: list[str]) -> int:
@@ -717,8 +693,6 @@ def main(argv: list[str] | None = None) -> int:
         return _tui(argv[1:])
     if argv[0] == "memory":
         return _memory(argv[1:])
-    if argv[0] == "fixes":
-        return _fixes(argv[1:])
     if argv[0] == "tokens":
         return _tokens(argv[1:])
     if argv[0] == "mcp":

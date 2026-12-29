@@ -73,7 +73,7 @@ def test_clean_successes_alone_inject_nothing(project, factory, clock):
 
 def test_a_specific_lesson_is_still_injected_without_the_procedure(project, factory, clock):
     approve(project)
-    seed_experience(project, factory, clock)  # a failing test fixed by an edit: a resolution lesson
+    seed_experience(project, factory, clock)  # the same failure three times: a failure-loop lesson
     out = said(call("claude-code", "UserPromptSubmit", {"session_id": "new", "cwd": str(project),
                                                         "prompt": "Fix login bug: expired tokens are still accepted"},
                     factory))
