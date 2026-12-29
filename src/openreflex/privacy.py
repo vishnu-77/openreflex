@@ -42,7 +42,7 @@ COMMAND_CATEGORIES = [
 VERIFICATION = {"test", "lint", "build"}
 PROGRESS = VERIFICATION | {"edit"}
 NOISE_LINE = re.compile(r"^(Traceback|File \"|\s*at |[-=~^]{3,}|\s*$)")
-RUN_SUMMARY = re.compile(r"^(?:(?:Tests?|Test Suites|Test Files):\s*)?\d+ (?:failed|passed|errors?)\b", re.I)
+RUN_SUMMARY = re.compile(r"^[=!]{3,} |^(?:(?:Tests?|Test Suites|Test Files):\s*)?\d+ (?:failed|passed|errors?)\b", re.I)
 
 
 def redact(value: str, limit: int = 2000) -> str:

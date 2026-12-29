@@ -133,6 +133,7 @@ def _key(*parts: str) -> str:
 GENERIC_ERROR = re.compile(r"exit code:? \S+|\w+ failed|no completion observed|"
                            r"(?:Found )?<n> (?:errors?|failed|passed|problems?)\b.*|[=!-]{2,} .* [=!-]{2,}", re.I)
 MAX_FIX_FILES = 3
+MAY_CHANGE_FILES = {"shell", "mcp", "other"}  # calls whose edits are not seen
 
 
 def is_specific(lesson: Lesson) -> bool:
@@ -192,7 +193,8 @@ def proven_fixes(calls: list[ToolCall]) -> list[tuple[ToolCall, ToolCall, list[T
     """Each failed check, the same check passing later, and the edits made in between.
 
     The same check is the same command, or one covering the same files: a pass on something else proves nothing.
-    Edits across more than MAX_FIX_FILES files do not say which of them mattered.
+    Edits across more than MAX_FIX_FILES files do not say which of them mattered, and neither does an edit when a
+    script that may have changed other files ran as well.
     """
     fixes, open_failures, edits = [], {}, []
     for index, call in enumerate(calls):
@@ -207,6 +209,7 @@ def proven_fixes(calls: list[ToolCall]) -> list[tuple[ToolCall, ToolCall, list[T
                     continue
                 del open_failures[key]
                 between = [edit for at, edit in edits if at > failed_at]
-                if between and len({f for edit in between for f in edit.files}) <= MAX_FIX_FILES:
+                unseen = any(c.category in MAY_CHANGE_FILES for c in calls[failed_at + 1:index])
+                if between and not unseen and len({f for edit in between for f in edit.files}) <= MAX_FIX_FILES:
                     fixes.append((failed, call, between))
     return fixes

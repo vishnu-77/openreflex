@@ -48,6 +48,8 @@ def test_a_fix_names_the_error_the_file_and_the_proof(engine, clock):
     ("only a total", [check("ruff check src", error="Found 15 errors."), *edit("src/auth.py"), check("ruff check src")]),
     ("only an exit code", [check(error="Exit code 1"), *edit("src/auth.py"), check()]),
     ("too many files", [check(error=ERROR), *edit("src/auth.py", "src/a.py", "src/b.py", "src/c.py"), check()]),
+    ("a script may have fixed it", [check(error=ERROR), *edit("src/auth.py"),
+                                    ("Bash", {"command": "python patch.py"}, True, None), check()]),
     ("not a check", [("Bash", {"command": "python run.py"}, False, "KeyError: 'id'"), *edit("src/auth.py"),
                      ("Bash", {"command": "python run.py"}, True, None)]),
 ])
@@ -60,6 +62,13 @@ def test_the_same_files_checked_another_way_prove_a_fix(engine, clock):
     run_task(engine, clock, "s1", PROMPT, [check(error=ERROR), *edit("src/auth.py"),
                                            check("python -m pytest tests/test_auth.py tests/test_other.py -x | tail -3")])
     assert len(texts(engine)) == 1
+
+
+def test_a_runner_banner_does_not_hide_the_failing_test(engine, clock):
+    output = ("FAILED tests/test_auth.py::test_expired - AssertionError: expired token accepted\n"
+              "!!!!!!!!!!!! stopping after 1 failures !!!!!!!!!!!!\n============ 1 failed in 0.21s ============")
+    run_task(engine, clock, "s1", PROMPT, [check(error=output), *edit("src/auth.py"), check()])
+    assert len(texts(engine)) == 1 and "test_expired" in texts(engine)[0]
 
 
 def hint(engine, clock, session, *after):
